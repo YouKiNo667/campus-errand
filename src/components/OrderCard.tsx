@@ -1,27 +1,50 @@
 import { Text, View } from '@tarojs/components'
 import type { ReactNode } from 'react'
-import type { Order } from '../types'
-import { ORDER_TYPE_MAP } from '../constants'
-import { deadlineText, money } from '../utils/format'
+import type { ErrandOrder } from '../services/types'
+import { ERRAND_TYPE_META } from '../services/constants'
+import { creditRequirementLabel } from '../services/validation'
+import { isOverdue, orderFlags, remainingMinutes } from '../services/selectors'
+import { deadlineText, fmtClock, money } from '../utils/format'
 import { StatusPill, TypeBadge } from './Common'
 import './OrderCard.scss'
 
 interface Props {
-  order: Order
+  order: ErrandOrder
   now: number
+  role: 'poster' | 'runner'
   action?: ReactNode
   extra?: ReactNode
   onClick?: () => void
+  highlight?: boolean
 }
 
-const ACTIVE_STATUS = ['PENDING', 'ACCEPTED', 'PICKED', 'DELIVERING', 'DELIVERED', 'CONFIRMING']
-
-export default function OrderCard({ order, now, action, extra, onClick }: Props) {
-  const meta = ORDER_TYPE_MAP[order.type]
-  const overdue = now > order.deadlineAt && ACTIVE_STATUS.includes(order.status)
+export default function OrderCard({
+  order,
+  now,
+  role,
+  action,
+  extra,
+  onClick,
+  highlight
+}: Props) {
+  const meta = ERRAND_TYPE_META[order.type]
+  const flags = orderFlags(order, now)
+  const overdue = isOverdue(order, now)
+  const remain = remainingMinutes(order, now)
+  const counterpart =
+    role === 'poster'
+      ? order.runnerName
+        ? `跑腿员 ${order.runnerName}`
+        : '等待跑腿员接单'
+      : `${order.posterName} 发布`
 
   return (
-    <View className="order-card" onClick={onClick}>
+    <View
+      className={`order-card ${overdue ? 'order-card--overdue' : ''} ${
+        highlight ? 'order-card--focus' : ''
+      }`}
+      onClick={onClick}
+    >
       <View className="order-card__top">
         <TypeBadge order={order} />
         <View className="grow order-card__head">
@@ -36,39 +59,47 @@ export default function OrderCard({ order, now, action, extra, onClick }: Props)
 
       <View className="order-card__addr">
         <View className="order-card__pin" />
-        <Text className="order-card__addr-text">{order.address}</Text>
+        <Text className="order-card__addr-text">
+          {role === 'runner' ? `${order.pickup.address} → ${order.dropoff.address}` : order.dropoff.address}
+        </Text>
       </View>
 
       <View className="order-card__tags">
-        {overdue ? (
-          <View className="mini-tag mini-tag--danger">{deadlineText(order.deadlineAt, now)}</View>
-        ) : null}
-        {order.lateMinutes ? (
-          <View className="mini-tag mini-tag--warn">迟到 {order.lateMinutes} 分钟</View>
-        ) : null}
-        {order.status === 'ABNORMAL' ? (
-          <View className="mini-tag mini-tag--danger">
-            {order.disputeId ? '已进入仲裁' : '需人工处理'}
+        {flags.overdue ? (
+          <View className="mini-tag mini-tag--danger">{deadlineText(order.promisedDeliverAt, now)}</View>
+        ) : (
+          <View className={`mini-tag ${remain <= 15 ? 'mini-tag--warn' : ''}`}>
+            最晚 {fmtClock(order.promisedDeliverAt)} 送达
           </View>
+        )}
+        {flags.awaitingConfirm ? (
+          <View className="mini-tag mini-tag--warn">待发单方确认收货</View>
         ) : null}
-        {order.redlineFlags.length ? <View className="mini-tag mini-tag--warn">信息不完整</View> : null}
-        {order.cancellation ? (
+        {order.lateMinutes ? <View className="mini-tag mini-tag--warn">迟到 {order.lateMinutes} 分钟</View> : null}
+        {flags.disputed ? <View className="mini-tag mini-tag--danger">争议待判定</View> : null}
+        {order.stage === 'CANCELLED' && order.cancellation ? (
           <View className="mini-tag mini-tag--warn">
-            {order.cancellation.by === 'sender' ? '发单方取消' : '跑腿员取消'}
+            已取消 · 责任方 {order.cancellation.responsible}
           </View>
         ) : null}
-        {order.runnerName ? <View className="mini-tag">跑腿员 {order.runnerName}</View> : null}
+        <View className="mini-tag">{creditRequirementLabel(order.creditRequirement)}</View>
+        <View className="mini-tag">{counterpart}</View>
         {extra}
       </View>
+
+      {order.distanceKm ? (
+        <View className="order-card__distance">
+          <Text className="tiny muted">
+            取件 {order.distanceKm.pickup} km · 全程 {order.distanceKm.total} km
+          </Text>
+          <Text className="order-card__p1">P1 演示占位 · 未接地图 SDK</Text>
+        </View>
+      ) : null}
 
       <View className="order-card__foot">
         <View className="row gap-8">
           <Text className="order-card__bounty">{money(order.bounty)}</Text>
-          {overdue ? (
-            <Text className="tiny muted">截止已过</Text>
-          ) : (
-            <Text className="tiny muted">{deadlineText(order.deadlineAt, now)}</Text>
-          )}
+          <Text className="tiny muted">{deadlineText(order.promisedDeliverAt, now)}</Text>
         </View>
         {action}
       </View>

@@ -1,182 +1,144 @@
-import { Text, Textarea, View } from '@tarojs/components'
+import { Text, View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
-import { useMemo, useState } from 'react'
-import type { Dispute, Order, OrderType, Role } from '../../types'
-import {
-  ABNORMAL_META,
-  CREDIT_RULES,
-  ORDER_TYPES,
-  RED_LINES,
-  ROLE_META
-} from '../../constants'
-import { actions, helpers, useStore } from '../../store'
-import { SCENARIO_MAP } from '../../store/scenarios'
-import { creditProfile, nowOf } from '../../utils/rules'
-import { fmtClock, fmtDateTime, money } from '../../utils/format'
+import { useEffect, useMemo, useState } from 'react'
+import type { ErrandType } from '../../services/types'
+import { ERRAND_TYPE_META, ERRAND_TYPES } from '../../services/constants'
+import { buildOrderSections, ordersOfPoster, ordersOfRunner, summaryText } from '../../services/selectors'
+import { getScore } from '../../services/credit'
+import { useErrandState, errandActions, errandHelpers, defaultPoster, defaultRunner } from '../../store/errand'
+import type { AcceptCreditCheck } from '../../services/validation'
+import { deadlineText, fmtClock, fmtDateTime, money } from '../../utils/format'
 import OrderCard from '../../components/OrderCard'
-import Toast from '../../components/Toast'
-import ProblemPanel from '../../components/ProblemPanel'
+import CreditPanel from '../../components/CreditPanel'
+import PageGate from '../../components/PageGate'
 import Sheet from '../../components/Sheet'
-import { Empty, SeverityTag } from '../../components/Common'
+import Toast from '../../components/Toast'
+import { Empty, SectionHeader, Stat } from '../../components/Common'
+import { loadUiRole, roleLabel, saveUiRole, showToast, useNow, usePageGate, type UiRole } from '../../components/ui'
 import './index.scss'
 
-type SenderFilter = 'active' | 'confirm' | 'abnormal' | 'done' | 'all'
-type RunnerTab = 'hall' | 'tasks' | 'credit'
-type AdminTab = 'orders' | 'disputes' | 'accounts'
-type AdminFilter = 'all' | 'active' | 'abnormal' | 'done'
+type PosterTab = 'orders' | 'mine'
+type RunnerTab = 'hall' | 'tasks' | 'mine'
 
-const NAV: Record<Role, { key: string; label: string; glyph: string; page?: string }[]> = {
-  sender: [
-    { key: 'orders', label: '我的订单', glyph: '单' },
-    { key: 'create', label: '发布需求', glyph: '发', page: '/pages/create/index' },
-    { key: 'lab', label: '场景实验', glyph: '场', page: '/pages/lab/index' }
-  ],
-  runner: [
-    { key: 'hall', label: '接单大厅', glyph: '厅' },
-    { key: 'tasks', label: '我的任务', glyph: '务' },
-    { key: 'credit', label: '信用分', glyph: '信' }
-  ],
-  admin: [
-    { key: 'orders', label: '订单总览', glyph: '单' },
-    { key: 'disputes', label: '纠纷处理', glyph: '纠' },
-    { key: 'accounts', label: '账号与信用', glyph: '号' }
-  ]
-}
-
-const ACTIVE = ['ACCEPTED', 'PICKED', 'DELIVERING', 'DELIVERED', 'CONFIRMING']
-
-const DISPUTE_FAULTS: { key: 'runner' | 'sender' | 'both' | 'none'; label: string }[] = [
-  { key: 'runner', label: '跑腿员全责' },
-  { key: 'sender', label: '发单方全责' },
-  { key: 'both', label: '双方责任' },
-  { key: 'none', label: '平台兜底' }
-]
 export default function Index() {
-  const state = useStore()
-  const now = nowOf(state.clockMode)
-  const runner = helpers.currentRunner(state)
-  const [senderFilter, setSenderFilter] = useState<SenderFilter>('active')
+  const state = useErrandState()
+  const now = useNow()
+  const gate = usePageGate()
+  const [role, setRole] = useState<UiRole>(loadUiRole)
+  const [posterTab, setPosterTab] = useState<PosterTab>('orders')
   const [runnerTab, setRunnerTab] = useState<RunnerTab>('hall')
-  const [adminTab, setAdminTab] = useState<AdminTab>('orders')
-  const [adminFilter, setAdminFilter] = useState<AdminFilter>('all')
-  const [hallType, setHallType] = useState<'all' | OrderType>('all')
-  const [sortByBounty, setSortByBounty] = useState(true)
+  const [hallType, setHallType] = useState<'all' | ErrandType>('all')
+  const [expanded, setExpanded] = useState(false)
+  const [shortfall, setShortfall] = useState<AcceptCreditCheck | null>(null)
 
-  const [disputeSheet, setDisputeSheet] = useState<Dispute | null>(null)
-  const [fault, setFault] = useState<'runner' | 'sender' | 'both' | 'none'>('runner')
-  const [creditDelta, setCreditDelta] = useState(12)
-  const [compensation, setCompensation] = useState('45')
-  const [resolution, setResolution] = useState('')
+  useEffect(() => {
+    const res = errandActions.autoConfirm(Date.now())
+    if (res.ok && res.data.confirmed.length) {
+      showToast(`已自动确认 ${res.data.confirmed.length} 单（送达满 24 小时）`, 'success')
+    }
+  }, [])
 
-  const myOrders = useMemo(
-    () => state.orders.filter((o) => o.senderName === state.senderName),
-    [state.orders, state.senderName]
+  const posterScore = getScore(state.credit, defaultPoster.id, 'poster')
+  const runnerScore = getScore(state.credit, defaultRunner.id, 'runner')
+
+  const posterSections = useMemo(
+    () =>
+      buildOrderSections(gate.forced === 'empty' ? [] : ordersOfPoster(state.orders, defaultPoster.id), {
+        view: 'poster',
+        now,
+        expanded
+      }),
+    [state.orders, now, expanded, gate.forced]
   )
 
-  const senderList = useMemo(() => {
-    const list = [...myOrders]
-    if (senderFilter === 'active') return list.filter((o) => ACTIVE.includes(o.status) || o.status === 'PENDING')
-    if (senderFilter === 'confirm') return list.filter((o) => o.status === 'CONFIRMING' || o.status === 'DELIVERED')
-    if (senderFilter === 'abnormal') return list.filter((o) => o.status === 'ABNORMAL')
-    if (senderFilter === 'done') return list.filter((o) => o.status === 'COMPLETED')
-    return list
-  }, [myOrders, senderFilter])
-
-  const hallList = useMemo(() => {
-    let list = state.orders.filter((o) => o.status === 'PENDING')
-    if (hallType !== 'all') list = list.filter((o) => o.type === hallType)
-    list = [...list].sort((a, b) =>
-      sortByBounty ? b.bounty - a.bounty : a.deadlineAt - b.deadlineAt
-    )
-    return list
-  }, [state.orders, hallType, sortByBounty])
-
-  const myTasks = useMemo(
-    () => state.orders.filter((o) => o.runnerId === state.currentRunnerId),
-    [state.orders, state.currentRunnerId]
+  const runnerSections = useMemo(
+    () =>
+      buildOrderSections(gate.forced === 'empty' ? [] : ordersOfRunner(state.orders, defaultRunner.id), {
+        view: 'runner',
+        now,
+        expanded
+      }),
+    [state.orders, now, expanded, gate.forced]
   )
-  const activeTasks = myTasks.filter((o) => ACTIVE.includes(o.status))
-  const historyTasks = myTasks.filter((o) => !ACTIVE.includes(o.status) && o.status !== 'PENDING')
 
-  const adminOrders = useMemo(() => {
-    if (adminFilter === 'active') return state.orders.filter((o) => ACTIVE.includes(o.status) || o.status === 'PENDING')
-    if (adminFilter === 'abnormal') return state.orders.filter((o) => o.status === 'ABNORMAL')
-    if (adminFilter === 'done') return state.orders.filter((o) => o.status === 'COMPLETED')
-    return state.orders
-  }, [state.orders, adminFilter])
+  const hall = useMemo(() => {
+    if (gate.forced === 'empty') return []
+    const list = errandHelpers.hall(state, defaultRunner.id, now)
+    const filtered = hallType === 'all' ? list : list.filter((item) => item.order.type === hallType)
+    return [...filtered].sort((a, b) => a.order.promisedDeliverAt - b.order.promisedDeliverAt)
+  }, [state, now, hallType, gate.forced])
 
-  const openDisputes = state.disputes.filter((d) => d.status === 'open')
-  const resolvedDisputes = state.disputes.filter((d) => d.status === 'resolved')
-  const profile = creditProfile(runner.credit)
-  const night = state.clockMode === 'night'
+  const switchRole = (next: UiRole) => {
+    setRole(next)
+    saveUiRole(next)
+  }
 
   const go = (url: string) => Taro.navigateTo({ url })
-  const openOrder = (order: Order) => go(`/pages/order/index?id=${order.id}`)
+  const openOrder = (id: string) => go(`/pages/order/index?id=${id}`)
 
-  const scenario = state.scenario ? SCENARIO_MAP[state.scenario.key] : null
-
-  const submitDispute = () => {
-    if (!disputeSheet) return
-    const text = resolution.trim()
-    if (text.length < 4) {
-      actions.showToast('请写一句判责说明', 'danger')
-      return
-    }
-    actions.resolveDispute(disputeSheet.id, {
-      fault,
-      creditDelta: fault === 'runner' || fault === 'both' ? creditDelta : 0,
-      compensation: Number(compensation) || 0,
-      resolution: text
+  const accept = (orderId: string, revision: number) => {
+    const res = errandActions.acceptOrder({
+      orderId,
+      runnerId: defaultRunner.id,
+      expectedRevision: revision,
+      idempotencyKey: `ui:${orderId}:${defaultRunner.id}`
     })
-    setDisputeSheet(null)
-    setResolution('')
-  }
-
-  const switchRole = (role: Role) => {
-    actions.setRole(role)
-    if (role === 'runner') setRunnerTab('hall')
-    if (role === 'admin') setAdminTab('orders')
-  }
-
-  const navItems = NAV[state.role]
-  const activeNavKey =
-    state.role === 'sender' ? 'orders' : state.role === 'runner' ? runnerTab : adminTab
-
-  const onNav = (item: { key: string; page?: string }) => {
-    if (item.page) {
-      go(item.page)
+    if (res.ok) {
+      showToast(
+        res.code === 'IDEMPOTENT_REPLAY'
+          ? '该单已接，重复提交已按首次结果返回'
+          : '接单成功，请尽快取件',
+        'success'
+      )
+      setRunnerTab('tasks')
       return
     }
-    if (state.role === 'runner') setRunnerTab(item.key as RunnerTab)
-    if (state.role === 'admin') setAdminTab(item.key as AdminTab)
+    showToast(res.message, 'danger')
   }
 
-  const creditTone = {
-    good: { color: '#0e8f6b', bg: 'rgba(14,143,107,0.12)' },
-    ok: { color: '#1b54c8', bg: 'rgba(27,84,200,0.1)' },
-    warn: { color: '#a8680a', bg: 'rgba(201,130,30,0.14)' },
-    bad: { color: '#d22c42', bg: 'rgba(210,44,66,0.1)' }
-  }[profile.tone]
+  const navItems =
+    role === 'poster'
+      ? [
+          { key: 'orders', label: '订单', glyph: '单' },
+          { key: 'create', label: '发布', glyph: '发' },
+          { key: 'mine', label: '我的', glyph: '我' }
+        ]
+      : [
+          { key: 'hall', label: '大厅', glyph: '厅' },
+          { key: 'tasks', label: '任务', glyph: '务' },
+          { key: 'mine', label: '我的', glyph: '我' }
+        ]
+
+  const activeKey = role === 'poster' ? posterTab : runnerTab
+  const onNav = (key: string) => {
+    if (key === 'create') {
+      go('/pages/create/index')
+      return
+    }
+    if (role === 'poster') setPosterTab(key as PosterTab)
+    else setRunnerTab(key as RunnerTab)
+  }
+
+  const deliverHint = (orderStage: string) =>
+    orderStage === 'CONFIRMING'
+      ? '待发单方确认收货'
+      : orderStage === 'DELIVERING'
+      ? '待送达'
+      : orderStage === 'PICKED'
+      ? '待开始配送'
+      : orderStage === 'ACCEPTED'
+      ? '待取件'
+      : orderStage === 'OPEN'
+      ? '待接单'
+      : '已结束'
 
   return (
     <View className="page index-page">
       <View className="hero">
-        {process.env.TARO_ENV === 'h5' ? (
-          <View className="statusbar">
-            <Text className="statusbar__time">{fmtClock(now)}</Text>
-            <View className="statusbar__right">
-              <View className="statusbar__signal">
-                <View className="statusbar__bar" style={{ height: '4px' }} />
-                <View className="statusbar__bar" style={{ height: '6px' }} />
-                <View className="statusbar__bar" style={{ height: '8px' }} />
-                <View className="statusbar__bar" style={{ height: '10px' }} />
-              </View>
-              <View className="statusbar__battery">
-                <View className="statusbar__battery-fill" />
-              </View>
-            </View>
-          </View>
-        ) : null}
+        <View className="statusbar">
+          <Text className="statusbar__time">{fmtClock(now)}</Text>
+          <Text className="statusbar__net">校园网 · 演示版</Text>
+        </View>
 
         <View className="hero__brand">
           <View className="hero__logo">信</View>
@@ -184,537 +146,329 @@ export default function Index() {
             <Text className="hero__name">校园可信代办</Text>
             <Text className="hero__slogan">卖点不是快，是信用与责任</Text>
           </View>
-          <View className="hero__chip" onClick={() => go('/pages/lab/index')}>
+          <View className="hero__lab" onClick={() => go('/pages/lab/index')}>
             场景实验室
-          </View>
-          <View
-            className={`hero__clock ${night ? 'hero__clock--night' : ''}`}
-            onClick={() => actions.setClockMode(night ? 'day' : 'night')}
-          >
-            {night ? '22:41 夜间' : `${fmtClock(now)} 实时`}
           </View>
         </View>
 
         <View className="roles">
-          {(['sender', 'runner', 'admin'] as Role[]).map((r) => (
+          {(['poster', 'runner'] as UiRole[]).map((key) => (
             <View
-              key={r}
-              className={`roles__item ${state.role === r ? 'roles__item--active' : ''}`}
-              onClick={() => switchRole(r)}
+              key={key}
+              className={`roles__item ${role === key ? 'roles__item--active' : ''}`}
+              onClick={() => switchRole(key)}
             >
-              {ROLE_META[r].label}
+              <Text className="roles__label">{roleLabel(key)}</Text>
+              <Text className="roles__score">
+                信用 {key === 'poster' ? posterScore : runnerScore}
+              </Text>
             </View>
           ))}
         </View>
       </View>
 
       <View className="index-body">
-        {scenario && state.scenario ? (
-          <View className="scenario-strip">
-            <View className="scenario-strip__dot" />
-            <View className="grow">
-              <Text className="scenario-strip__title">场景播放中 · {scenario.title}</Text>
-              <Text className="scenario-strip__step">
-                第 {Math.min(state.scenario.cursor, scenario.steps.length)} / {scenario.steps.length} 步
-                {state.scenario.cursor < scenario.steps.length
-                  ? ` · 下一步：${scenario.steps[state.scenario.cursor].label}`
-                  : ' · 已走完'}
-              </Text>
-            </View>
-            <View className="scenario-strip__btn" onClick={() => go('/pages/lab/index')}>
-              查看
-            </View>
+        {gate.forced !== 'normal' ? (
+          <View className="demo-banner">
+            <Text className="demo-banner__text">演示态：{gate.forced}</Text>
+            <Text className="demo-banner__action" onClick={gate.clear}>
+              恢复正常
+            </Text>
           </View>
         ) : null}
 
-        {state.role === 'sender' ? (
-          <View>
-            <View className="stat-row">
-              <View className="stat">
-                <Text className="stat__num">
-                  {myOrders.filter((o) => ACTIVE.includes(o.status) || o.status === 'PENDING').length}
-                </Text>
-                <Text className="stat__label">进行中</Text>
+        <PageGate
+          phase={gate.phase}
+          forced={gate.forced}
+          title="工作台"
+          onRetry={gate.retry}
+          onFinish={gate.finish}
+          onClear={gate.clear}
+        >
+          {role === 'poster' && posterTab === 'orders' ? (
+            <View>
+              <View className="summary-bar">
+                <Text className="summary-bar__text">{summaryText(posterSections.counts, 'poster')}</Text>
+                <Text className="summary-bar__tag">发单方 · {defaultPoster.name}</Text>
               </View>
-              <View className="stat">
-                <Text className="stat__num">
-                  {myOrders.filter((o) => o.status === 'CONFIRMING').length}
-                </Text>
-                <Text className="stat__label">待确认</Text>
-              </View>
-              <View className="stat">
-                <Text className="stat__num">{myOrders.filter((o) => o.status === 'COMPLETED').length}</Text>
-                <Text className="stat__label">已完成</Text>
-              </View>
-              <View className="stat">
-                <Text className="stat__num stat__num--danger">
-                  {myOrders.filter((o) => o.status === 'ABNORMAL').length}
-                </Text>
-                <Text className="stat__label">异常</Text>
-              </View>
-            </View>
 
-            <View className="publish-card" onClick={() => go('/pages/create/index')}>
-              <View className="publish-card__icon">发</View>
-              <View className="grow">
-                <Text className="publish-card__title">发布一个代办需求</Text>
-                <Text className="publish-card__sub">地址、时限、悬赏三步填完，系统自动校验红线</Text>
-              </View>
-              <View className="publish-card__arrow" />
-            </View>
-
-            <View className="filter-row">
-              {(
-                [
-                  ['active', '进行中'],
-                  ['confirm', '待确认'],
-                  ['abnormal', '异常'],
-                  ['done', '已完成'],
-                  ['all', '全部']
-                ] as [SenderFilter, string][]
-              ).map(([key, label]) => (
-                <View
-                  key={key}
-                  className={`chip ${senderFilter === key ? 'chip--active' : ''}`}
-                  onClick={() => setSenderFilter(key)}
-                >
-                  {label}
-                </View>
-              ))}
-            </View>
-
-            {senderList.length ? (
-              senderList.map((order) => (
-                <OrderCard key={order.id} order={order} now={now} onClick={() => openOrder(order)} />
-              ))
-            ) : (
-              <Empty text="这个分类下还没有订单" />
-            )}
-          </View>
-        ) : null}
-
-        {state.role === 'runner' ? (
-          <View>
-            <View className="runner-card">
-              <View className="runner-card__head">
-                <View className={`avatar avatar--${runner.avatarTint}`}>{runner.name.slice(0, 1)}</View>
-                <View className="grow">
-                  <View className="row gap-6">
-                    <Text className="runner-card__name">{runner.name}</Text>
-                    <View className="pill" style={{ color: creditTone.color, backgroundColor: creditTone.bg }}>
-                      信用 {profile.label}
-                    </View>
-                    {runner.frozen ? <View className="pill runner-card__frozen">已冻结</View> : null}
-                  </View>
-                  <Text className="runner-card__college">{runner.college}</Text>
-                </View>
-                <View className="runner-card__score">
-                  <Text className="runner-card__score-num">{runner.credit}</Text>
-                  <Text className="runner-card__score-label">信用分</Text>
-                </View>
-              </View>
-              <View className="credit-bar">
-                <View
-                  className="credit-bar__fill"
-                  style={{ width: `${Math.min(100, runner.credit)}%`, backgroundColor: creditTone.color }}
+              <View className="stat-row">
+                <Stat value={posterSections.counts.active} label="进行中" />
+                <Stat value={posterSections.counts.done} label="已完成" tone="ok" />
+                <Stat value={posterSections.counts.cancelled} label="已取消" />
+                <Stat
+                  value={posterSections.counts.overdue}
+                  label="已超时"
+                  tone={posterSections.counts.overdue ? 'danger' : 'default'}
                 />
-                <View className="credit-bar__mark" style={{ left: '70%' }} />
-                <View className="credit-bar__mark" style={{ left: '80%' }} />
-                <View className="credit-bar__mark" style={{ left: '90%' }} />
               </View>
-              <View className="between runner-card__meta">
-                <Text className="tiny muted">完成 {runner.done} 单 · 准时率 {Math.round(runner.onTimeRate * 100)}%</Text>
-                <Text className="tiny" style={{ color: creditTone.color }}>
-                  {profile.note}
-                </Text>
-              </View>
-              {night ? (
-                <View className="warn-banner">
-                  22:00 后停止接单：现在只能查看任务与上报异常，接单按钮已关闭。
-                </View>
-              ) : null}
-              {runner.frozen ? (
-                <View className="warn-banner warn-banner--danger">
-                  账号已被平台冻结，接单入口关闭，进行中的订单不会自动改派。
-                </View>
-              ) : null}
-            </View>
 
-            {runnerTab === 'hall' ? (
-              <View>
-                <View className="filter-row">
-                  <View
-                    className={`chip ${hallType === 'all' ? 'chip--active' : ''}`}
-                    onClick={() => setHallType('all')}
-                  >
-                    全部类型
-                  </View>
-                  {ORDER_TYPES.map((t) => (
-                    <View
-                      key={t.key}
-                      className={`chip ${hallType === t.key ? 'chip--active' : ''}`}
-                      onClick={() => setHallType(t.key)}
-                    >
-                      {t.short}
-                    </View>
-                  ))}
+              <View className="publish-card" onClick={() => go('/pages/create/index')}>
+                <View className="publish-card__icon">发</View>
+                <View className="grow">
+                  <Text className="publish-card__title">发布一个代办需求</Text>
+                  <Text className="publish-card__sub">
+                    三类需求 · 悬赏 3—100 元 · 可设接单信用门槛
+                  </Text>
                 </View>
-                <View className="between hall-head">
-                  <Text className="tiny muted">{hallList.length} 条待接单</Text>
-                  <View className="row gap-6">
-                    <View
-                      className={`hall-sort ${sortByBounty ? 'hall-sort--active' : ''}`}
-                      onClick={() => setSortByBounty(true)}
-                    >
-                      悬赏优先
-                    </View>
-                    <View
-                      className={`hall-sort ${!sortByBounty ? 'hall-sort--active' : ''}`}
-                      onClick={() => setSortByBounty(false)}
-                    >
-                      时限优先
-                    </View>
-                  </View>
-                </View>
-                {hallList.length ? (
-                  hallList.map((order) => {
-                    const overdue = now > order.deadlineAt
-                    return (
-                      <OrderCard
-                        key={order.id}
-                        order={order}
-                        now={now}
-                        onClick={() => openOrder(order)}
-                        action={
-                          <View
-                            className={`btn btn--sm ${overdue || night || runner.frozen ? 'btn--disabled' : 'btn--primary'}`}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              actions.acceptOrder(order.id)
-                            }}
-                          >
-                            {overdue ? '已超时' : night ? '夜间停止接单' : runner.frozen ? '账号冻结' : '接单'}
-                          </View>
-                        }
-                      />
-                    )
-                  })
-                ) : (
-                  <Empty text="大厅暂时没有符合条件的订单" />
-                )}
+                <View className="publish-card__arrow" />
               </View>
-            ) : null}
 
-            {runnerTab === 'tasks' ? (
-              <View>
-                <View className="section-title tasks-title">进行中 · {activeTasks.length}</View>
-                {activeTasks.length ? (
-                  activeTasks.map((order) => (
-                    <OrderCard
-                      key={order.id}
-                      order={order}
-                      now={now}
-                      onClick={() => openOrder(order)}
-                      action={
-                        <View className="task-hint">
-                          {order.status === 'ACCEPTED'
-                            ? '待取件拍照'
-                            : order.status === 'PICKED'
-                            ? '待开始配送'
-                            : order.status === 'DELIVERING'
-                            ? '待送达'
-                            : '等待发单方确认'}
-                        </View>
-                      }
-                    />
-                  ))
-                ) : (
-                  <Empty text="还没有进行中的任务，去大厅接一单" />
-                )}
-
-                <View className="section-title tasks-title">历史 · {historyTasks.length}</View>
-                {historyTasks.length ? (
-                  historyTasks.map((order) => (
-                    <OrderCard
-                      key={order.id}
-                      order={order}
-                      now={now}
-                      onClick={() => openOrder(order)}
-                      extra={
-                        order.rating ? (
-                          <View className="mini-tag">
-                            {order.rating.stars} 星
-                          </View>
-                        ) : null
-                      }
-                    />
-                  ))
-                ) : (
-                  <Empty text="暂无历史任务" />
-                )}
-              </View>
-            ) : null}
-
-            {runnerTab === 'credit' ? (
-              <View>
-                <View className="card credit-card">
-                  <View className="between">
-                    <View>
-                      <Text className="tiny muted">当前信用分</Text>
-                      <View className="row gap-8" style={{ alignItems: 'baseline', marginTop: '4px' }}>
-                        <Text className="credit-card__num" style={{ color: creditTone.color }}>
-                          {runner.credit}
-                        </Text>
-                        <Text className="tiny muted">/ 100</Text>
-                      </View>
-                    </View>
-                    <View className="pill" style={{ color: creditTone.color, backgroundColor: creditTone.bg }}>
-                      {profile.label}
-                    </View>
-                  </View>
-                  <View className="credit-rules">
-                    {[
-                      { range: '≥ 90', text: '可接全部订单，优先派单' },
-                      { range: '80—89', text: '不可接 50 元以上订单' },
-                      { range: '70—79', text: '仅可接 30 元以下，人工抽检' },
-                      { range: '< 70', text: '暂停接单，需申诉恢复' }
-                    ].map((r) => (
-                      <View className="credit-rules__row" key={r.range}>
-                        <Text className="credit-rules__range">{r.range}</Text>
-                        <Text className="credit-rules__text">{r.text}</Text>
-                      </View>
-                    ))}
-                  </View>
-                  <View className="credit-restriction">
-                    <Text className="tiny muted">当前接单上限</Text>
-                    <Text className="credit-restriction__value">
-                      {runner.frozen ? '0 元（已冻结）' : `单笔 ${profile.maxBounty} 元`}
-                    </Text>
-                  </View>
-                </View>
-
-                <View className="card">
-                  <View className="section-title">信用加减分规则</View>
-                  <View className="rule-list">
-                    {CREDIT_RULES.map((r) => (
-                      <View className="rule-list__row" key={r.label}>
-                        <Text className="rule-list__label">{r.label}</Text>
-                        <Text
-                          className="rule-list__delta"
-                          style={{ color: r.delta > 0 ? '#0e8f6b' : '#d22c42' }}
-                        >
-                          {r.delta > 0 ? `+${r.delta}` : r.delta}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-
-                <View className="card">
-                  <View className="section-title">红线（接单前必读）</View>
-                  {RED_LINES.map((r) => (
-                    <View className="redline" key={r.title}>
-                      <Text className="redline__title">{r.title}</Text>
-                      <Text className="redline__detail">{r.detail}</Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-
-        {state.role === 'admin' ? (
-          <View>
-            <View className="admin-stats">
-              <View className="admin-stat">
-                <Text className="admin-stat__num">{state.orders.length}</Text>
-                <Text className="admin-stat__label">全部订单</Text>
-              </View>
-              <View className="admin-stat">
-                <Text className="admin-stat__num">{state.orders.filter((o) => o.status === 'PENDING').length}</Text>
-                <Text className="admin-stat__label">待接单</Text>
-              </View>
-              <View className="admin-stat">
-                <Text className="admin-stat__num admin-stat__num--danger">{openDisputes.length}</Text>
-                <Text className="admin-stat__label">待判责</Text>
-              </View>
-              <View className="admin-stat">
-                <Text className="admin-stat__num admin-stat__num--danger">
-                  {state.orders.filter((o) => o.status === 'ABNORMAL').length}
-                </Text>
-                <Text className="admin-stat__label">异常单</Text>
-              </View>
-            </View>
-
-            {adminTab === 'orders' ? (
-              <View>
-                <View className="filter-row">
-                  {(
-                    [
-                      ['all', '全部'],
-                      ['active', '进行中'],
-                      ['abnormal', '异常'],
-                      ['done', '已完成']
-                    ] as [AdminFilter, string][]
-                  ).map(([key, label]) => (
-                    <View
-                      key={key}
-                      className={`chip ${adminFilter === key ? 'chip--active' : ''}`}
-                      onClick={() => setAdminFilter(key)}
-                    >
-                      {label}
-                    </View>
-                  ))}
-                </View>
-                {adminOrders.map((order) => (
+              <SectionHeader title="进行中" count={posterSections.counts.active} />
+              {posterSections.active.length ? (
+                posterSections.active.map((order) => (
                   <OrderCard
                     key={order.id}
                     order={order}
                     now={now}
-                    onClick={() => openOrder(order)}
-                    extra={
-                      <View className="mini-tag">
-                        {order.senderName}
-                        {order.runnerName ? ` → ${order.runnerName}` : ''}
+                    role="poster"
+                    onClick={() => openOrder(order.id)}
+                    action={
+                      <View className="card-hint">
+                        {order.stage === 'CONFIRMING' ? '待你确认收货' : deliverHint(order.stage)}
                       </View>
                     }
                   />
-                ))}
-                {!adminOrders.length ? <Empty text="没有符合条件的订单" /> : null}
-              </View>
-            ) : null}
+                ))
+              ) : (
+                <Empty text="暂无进行中的订单" hint="发布需求后，接单进度会实时出现在这里" />
+              )}
 
-            {adminTab === 'disputes' ? (
-              <View>
-                <View className="section-title">待判责 · {openDisputes.length}</View>
-                {openDisputes.length ? (
-                  openDisputes.map((d) => (
-                    <View className="dispute-card" key={d.id}>
-                      <View className="between">
-                        <View className="row gap-6">
-                          <Text className="dispute-card__no">{d.orderNo}</Text>
-                          <SeverityTag severity="blocker" />
-                        </View>
-                        <Text className="tiny muted">{fmtDateTime(d.createdAt)}</Text>
-                      </View>
-                      <Text className="dispute-card__claim">{d.claim}</Text>
-                      <View className="between dispute-card__foot">
-                        <Text className="tiny muted">
-                          {ABNORMAL_META[d.kind].label} · 由{d.claimedBy === 'sender' ? '发单方' : '跑腿员'}发起
-                        </Text>
-                        <View
-                          className="btn btn--sm btn--primary"
-                          onClick={() => {
-                            setDisputeSheet(d)
-                            setFault('runner')
-                            setCreditDelta(12)
-                            setCompensation(String(d.kind === 'damaged' ? 45 : 10))
-                            setResolution('')
-                          }}
-                        >
-                          处理
-                        </View>
-                      </View>
+              <SectionHeader
+                title="已完成"
+                count={posterSections.counts.completed}
+                extra={
+                  posterSections.completedCollapsed ? (
+                    <Text className="section-link" onClick={() => setExpanded(true)}>
+                      展开全部
+                    </Text>
+                  ) : null
+                }
+              />
+              {posterSections.completed.length ? (
+                <View>
+                  {posterSections.visibleCompleted.map((order) => (
+                    <OrderCard
+                      key={order.id}
+                      order={order}
+                      now={now}
+                      role="poster"
+                      onClick={() => openOrder(order.id)}
+                      extra={
+                        order.stage === 'DONE' && !order.ratingByPoster ? (
+                          <View className="mini-tag mini-tag--warn">待评价</View>
+                        ) : null
+                      }
+                    />
+                  ))}
+                  {posterSections.completedCollapsed ? (
+                    <View className="expand-bar" onClick={() => setExpanded(true)}>
+                      展开剩余 {posterSections.completed.length - posterSections.visibleCompleted.length} 单
                     </View>
-                  ))
-                ) : (
-                  <Empty text="没有待判责的争议" />
-                )}
+                  ) : null}
+                  {expanded && posterSections.completed.length > 3 ? (
+                    <View className="expand-bar" onClick={() => setExpanded(false)}>
+                      收起已完成
+                    </View>
+                  ) : null}
+                </View>
+              ) : (
+                <Empty text="暂无已完成订单" hint="已取消订单也会归档在这里" />
+              )}
+            </View>
+          ) : null}
 
-                <View className="section-title disputes-title">已归档 · {resolvedDisputes.length}</View>
-                {resolvedDisputes.map((d) => (
-                  <View className="dispute-card dispute-card--done" key={d.id}>
-                    <View className="between">
-                      <Text className="dispute-card__no">{d.orderNo}</Text>
-                      <Text className="tiny muted">{fmtDateTime(d.resolvedAt || d.createdAt)}</Text>
-                    </View>
-                    <Text className="dispute-card__claim">{d.claim}</Text>
-                    <View className="dispute-result">
-                      <Text className="dispute-result__text">{d.resolution}</Text>
-                      <View className="row gap-6" style={{ marginTop: '6px' }}>
-                        <View className="mini-tag mini-tag--warn">
-                          信用 {d.creditDelta > 0 ? `+${d.creditDelta}` : d.creditDelta}
-                        </View>
-                        <View className="mini-tag">赔付 {money(d.compensation)}</View>
-                      </View>
-                    </View>
-                  </View>
-                ))}
-                {!resolvedDisputes.length ? <Empty text="暂无归档记录" /> : null}
-              </View>
-            ) : null}
-
-            {adminTab === 'accounts' ? (
-              <View>
-                <View className="section-title">跑腿员信用与账号状态</View>
-                {state.runners.map((r) => {
-                  const p = creditProfile(r.credit)
-                  const tone = {
-                    good: '#0e8f6b',
-                    ok: '#1b54c8',
-                    warn: '#a8680a',
-                    bad: '#d22c42'
-                  }[p.tone]
-                  return (
-                    <View className="account-row" key={r.id}>
-                      <View className={`avatar avatar--${r.avatarTint}`}>{r.name.slice(0, 1)}</View>
-                      <View className="grow">
-                        <View className="row gap-6">
-                          <Text className="account-row__name">{r.name}</Text>
-                          {r.id === state.currentRunnerId ? (
-                            <View className="mini-tag">当前账号</View>
-                          ) : null}
-                          {r.frozen ? (
-                            <View className="mini-tag mini-tag--danger">已冻结</View>
-                          ) : null}
-                        </View>
-                        <Text className="tiny muted">
-                          {r.college} · {r.done} 单 · 准时率 {Math.round(r.onTimeRate * 100)}%
-                        </Text>
-                        <View className="account-row__bar">
-                          <View
-                            className="account-row__fill"
-                            style={{ width: `${Math.min(100, r.credit)}%`, backgroundColor: tone }}
-                          />
-                        </View>
-                      </View>
-                      <View className="account-row__right">
-                        <Text className="account-row__credit" style={{ color: tone }}>
-                          {r.credit}
-                        </Text>
-                        <View
-                          className={`btn btn--sm ${r.frozen ? 'btn--ghost' : 'btn--danger'}`}
-                          onClick={() => actions.toggleFreeze(r.id)}
-                        >
-                          {r.frozen ? '解冻' : '冻结'}
-                        </View>
-                      </View>
-                    </View>
-                  )
-                })}
-                <View className="card" style={{ marginTop: '12px' }}>
-                  <View className="section-title">平台处置说明</View>
-                  <Text className="tiny muted account-note">
-                    冻结后该跑腿员无法接单，已接订单不会自动改派，需要平台人工介入；解冻后立即恢复接单能力。
-                  </Text>
+          {role === 'poster' && posterTab === 'mine' ? (
+            <View>
+              <View className="mine-head">
+                <View className="avatar">林</View>
+                <View className="grow">
+                  <Text className="mine-head__name">{defaultPoster.name}</Text>
+                  <Text className="mine-head__sub">发单方 / 跑腿员双身份 · 两套信用分独立</Text>
                 </View>
               </View>
-            ) : null}
-          </View>
-        ) : null}
+              <CreditPanel
+                credit={state.credit}
+                posterUser={{ id: defaultPoster.id, name: defaultPoster.name }}
+                runnerUser={{ id: defaultRunner.id, name: defaultRunner.name }}
+                defaultRole="poster"
+              />
+            </View>
+          ) : null}
+
+          {role === 'runner' && runnerTab === 'hall' ? (
+            <View>
+              <View className="summary-bar">
+                <Text className="summary-bar__text">
+                  {hall.length} 条待接单 · 跑腿信用 {runnerScore}
+                </Text>
+                <Text className="summary-bar__tag">按最晚送达时间排序</Text>
+              </View>
+
+              <View className="filter-row">
+                <View
+                  className={`chip ${hallType === 'all' ? 'chip--active' : ''}`}
+                  onClick={() => setHallType('all')}
+                >
+                  全部类型
+                </View>
+                {ERRAND_TYPES.map((type) => (
+                  <View
+                    key={type}
+                    className={`chip ${hallType === type ? 'chip--active' : ''}`}
+                    onClick={() => setHallType(type)}
+                  >
+                    {ERRAND_TYPE_META[type].short}
+                  </View>
+                ))}
+              </View>
+
+              {hall.length ? (
+                hall.map((item) => {
+                  const overdue = now > item.order.promisedDeliverAt
+                  return (
+                    <OrderCard
+                      key={item.order.id}
+                      order={item.order}
+                      now={now}
+                      role="runner"
+                      highlight={!item.canAccept}
+                      onClick={() => openOrder(item.order.id)}
+                      action={
+                        item.creditBlocked ? (
+                          <View
+                            className="btn btn--sm btn--danger"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setShortfall(item.creditDetail)
+                            }}
+                          >
+                            信用不足
+                          </View>
+                        ) : overdue ? (
+                          <View className="btn btn--sm btn--disabled">已超时</View>
+                        ) : (
+                          <View
+                            className="btn btn--sm btn--primary"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              accept(item.order.id, item.order.revision)
+                            }}
+                          >
+                            立即接单
+                          </View>
+                        )
+                      }
+                    />
+                  )
+                })
+              ) : (
+                <Empty text="大厅暂时没有可接订单" hint="换个类型筛选，或回到订单页发一单" />
+              )}
+            </View>
+          ) : null}
+
+          {role === 'runner' && runnerTab === 'tasks' ? (
+            <View>
+              <View className="summary-bar">
+                <Text className="summary-bar__text">{summaryText(runnerSections.counts, 'runner')}</Text>
+                <Text className="summary-bar__tag">跑腿员 · {defaultRunner.name}</Text>
+              </View>
+
+              <View className="stat-row">
+                <Stat value={runnerSections.counts.active} label="进行中" />
+                <Stat value={runnerSections.counts.done} label="已完成" tone="ok" />
+                <Stat value={money(runnerSections.counts.income)} label="已完成收入" />
+                <Stat
+                  value={runnerSections.counts.overdue}
+                  label="超时单"
+                  tone={runnerSections.counts.overdue ? 'danger' : 'default'}
+                />
+              </View>
+
+              {runnerSections.counts.overdue ? (
+                <View className="inline-alert inline-alert--danger">
+                  有 {runnerSections.counts.overdue} 单已超过承诺送达时间，已置顶并高亮；超时可能被判责扣分。
+                </View>
+              ) : null}
+
+              <SectionHeader title="进行中" count={runnerSections.counts.active} />
+              {runnerSections.active.length ? (
+                runnerSections.active.map((order) => (
+                  <OrderCard
+                    key={order.id}
+                    order={order}
+                    now={now}
+                    role="runner"
+                    onClick={() => openOrder(order.id)}
+                    action={
+                      order.stage === 'CONFIRMING' ? (
+                        <View className="card-hint card-hint--warn">待发单方确认收货</View>
+                      ) : (
+                        <View className="card-hint">{deliverHint(order.stage)}</View>
+                      )
+                    }
+                  />
+                ))
+              ) : (
+                <Empty text="还没有进行中的任务" hint="去接单大厅抢一单试试" />
+              )}
+
+              <SectionHeader title="已完成" count={runnerSections.counts.completed} />
+              {runnerSections.completed.length ? (
+                runnerSections.visibleCompleted.map((order) => (
+                  <OrderCard
+                    key={order.id}
+                    order={order}
+                    now={now}
+                    role="runner"
+                    onClick={() => openOrder(order.id)}
+                    extra={
+                      order.stage === 'DONE' && !order.ratingByRunner ? (
+                        <View className="mini-tag mini-tag--warn">待评价发单方</View>
+                      ) : null
+                    }
+                  />
+                ))
+              ) : (
+                <Empty text="暂无已完成任务" hint="完成或被取消的订单会归档在这里" />
+              )}
+              {runnerSections.completedCollapsed ? (
+                <View className="expand-bar" onClick={() => setExpanded(true)}>
+                  展开全部已完成
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          {role === 'runner' && runnerTab === 'mine' ? (
+            <View>
+              <View className="mine-head">
+                <View className="avatar avatar--1">许</View>
+                <View className="grow">
+                  <Text className="mine-head__name">{defaultRunner.name}</Text>
+                  <Text className="mine-head__sub">跑腿员 / 发单方双身份 · 两套信用分独立</Text>
+                </View>
+              </View>
+              <CreditPanel
+                credit={state.credit}
+                posterUser={{ id: defaultPoster.id, name: defaultPoster.name }}
+                runnerUser={{ id: defaultRunner.id, name: defaultRunner.name }}
+                defaultRole="runner"
+              />
+            </View>
+          ) : null}
+        </PageGate>
 
         <View className="bottom-space" />
       </View>
-
-      <ProblemPanel bottom={72} />
 
       <View className="tabbar">
         {navItems.map((item) => (
           <View
             key={item.key}
-            className={`tabbar__item ${activeNavKey === item.key ? 'tabbar__item--active' : ''}`}
-            onClick={() => onNav(item)}
+            className={`tabbar__item ${activeKey === item.key ? 'tabbar__item--active' : ''}`}
+            onClick={() => onNav(item.key)}
           >
             <View className="tabbar__glyph">{item.glyph}</View>
             <Text className="tabbar__label">{item.label}</Text>
@@ -723,72 +477,50 @@ export default function Index() {
       </View>
 
       <Sheet
-        visible={!!disputeSheet}
-        title="处理纠纷"
-        subtitle={disputeSheet ? `${disputeSheet.orderNo} · ${disputeSheet.claim}` : ''}
-        onClose={() => setDisputeSheet(null)}
+        visible={!!shortfall}
+        title="信用分不足"
+        subtitle={shortfall ? `要求 ≥${shortfall.requirement}，当前 ${shortfall.current}，差 ${shortfall.shortfall} 分` : ''}
+        onClose={() => setShortfall(null)}
         footer={
           <View className="sheet-actions">
-            <View className="btn grow" onClick={() => setDisputeSheet(null)}>
-              取消
+            <View className="btn grow" onClick={() => setShortfall(null)}>
+              知道了
             </View>
-            <View className="btn btn--primary grow" onClick={submitDispute}>
-              提交判责
+            <View
+              className="btn btn--primary grow"
+              onClick={() => {
+                setShortfall(null)
+                setRole('runner')
+                saveUiRole('runner')
+                setRunnerTab('mine')
+              }}
+            >
+              查看信用记录
             </View>
           </View>
         }
       >
-        <View className="field" style={{ marginBottom: '14px' }}>
-          <Text className="field__label">判责结果</Text>
-          <View className="wrap-row">
-            {DISPUTE_FAULTS.map((f) => (
-              <View
-                key={f.key}
-                className={`chip ${fault === f.key ? 'chip--active' : ''}`}
-                onClick={() => setFault(f.key)}
-              >
-                {f.label}
-              </View>
-            ))}
+        {shortfall ? (
+          <View className="shortfall">
+            <View className="shortfall__row">
+              <Text className="shortfall__key">订单要求</Text>
+              <Text className="shortfall__value">跑腿员信用 ≥ {shortfall.requirement}</Text>
+            </View>
+            <View className="shortfall__row">
+              <Text className="shortfall__key">我的跑腿信用</Text>
+              <Text className="shortfall__value">{shortfall.current}</Text>
+            </View>
+            <View className="shortfall__row">
+              <Text className="shortfall__key">差额</Text>
+              <Text className="shortfall__value shortfall__value--danger">{shortfall.shortfall} 分</Text>
+            </View>
+            <View className="shortfall__msg">{shortfall.message}</View>
+            <View className="shortfall__hint">{shortfall.hint}</View>
+            <Text className="shortfall__foot">
+              接单门槛只校验跑腿员信用分，与发单方信用分无关；同一单不能自接自单。
+            </Text>
           </View>
-        </View>
-        <View className="field" style={{ marginBottom: '14px' }}>
-          <Text className="field__label">信用扣分</Text>
-          <View className="wrap-row">
-            {[0, 4, 8, 12, 20].map((v) => (
-              <View
-                key={v}
-                className={`chip ${creditDelta === v ? 'chip--active' : ''}`}
-                onClick={() => setCreditDelta(v)}
-              >
-                {v === 0 ? '不扣分' : `-${v} 分`}
-              </View>
-            ))}
-          </View>
-        </View>
-        <View className="field" style={{ marginBottom: '14px' }}>
-          <Text className="field__label">赔付金额（元）</Text>
-          <View className="wrap-row">
-            {['0', '5', '10', '20', '45'].map((v) => (
-              <View
-                key={v}
-                className={`chip ${compensation === v ? 'chip--active' : ''}`}
-                onClick={() => setCompensation(v)}
-              >
-                {v === '0' ? '不赔付' : `¥${v}`}
-              </View>
-            ))}
-          </View>
-        </View>
-        <View className="field">
-          <Text className="field__label">判责说明</Text>
-          <Textarea
-            className="textarea"
-            placeholder="写清依据，例如：送达照片无法证明交接位置"
-            value={resolution}
-            onInput={(e) => setResolution(e.detail.value)}
-          />
-        </View>
+        ) : null}
       </Sheet>
 
       <Toast />

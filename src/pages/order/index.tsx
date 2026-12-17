@@ -1,111 +1,258 @@
-import { Input, Text, Textarea, View } from '@tarojs/components'
+import { Text, Textarea, View } from '@tarojs/components'
 import Taro, { useRouter } from '@tarojs/taro'
-import { useState } from 'react'
-import { ABNORMAL_META, ORDER_TYPE_MAP, RED_LINES, STATUS_META } from '../../constants'
-import { actions, useStore } from '../../store'
-import { nowOf } from '../../utils/rules'
+import { useMemo, useState } from 'react'
+import type { AnomalyKind, ErrandOrder, OrderEvidence, PartyId } from '../../services/types'
+import {
+  ANOMALY_META,
+  AUTO_CONFIRM_HOURS,
+  CANCELLATION_EVIDENCE,
+  CANCEL_REASON_LABEL,
+  STAGE_LABEL,
+  STAGE_META
+} from '../../services/constants'
+import { ANOMALY_STAGE_MAP } from '../../services/state-machine'
+import {
+  cancelPermission,
+  checkCancelEvidence,
+  responsibleLabel
+} from '../../services/cancellation'
+import { checkRunnerCredit, creditRequirementLabel } from '../../services/validation'
+import { getScore } from '../../services/credit'
+import { isOverdue, orderFlags, remainingMinutes } from '../../services/selectors'
+import type { CancelOrderData } from '../../services/orders'
+import { useErrandState, errandActions, errandHelpers, defaultPoster, defaultRunner } from '../../store/errand'
 import { deadlineText, fmtClock, fmtDateTime, money } from '../../utils/format'
 import NavBar from '../../components/NavBar'
-import Toast from '../../components/Toast'
+import PageGate from '../../components/PageGate'
 import Sheet from '../../components/Sheet'
 import StatusProgress from '../../components/StatusProgress'
+import CancelSheet from '../../components/CancelSheet'
+import Toast from '../../components/Toast'
 import { StatusPill, TypeBadge } from '../../components/Common'
+import { loadUiRole, roleLabel, showToast, useNow, usePageGate } from '../../components/ui'
 import './order.scss'
 
 const RATING_TAGS = ['准时', '沟通清楚', '态度好', '包装完好', '有礼貌']
 
-const CANCEL_REASONS = ['计划有变，不需要了', '信息填错了，重新发', '等太久了，不办了']
+const EVIDENCE_LABEL: Record<OrderEvidence['kind'], string> = {
+  pickup: '取件留证',
+  delivery: '送达照片',
+  handover: '交接照片',
+  damage: '损坏照片',
+  chat: '沟通记录',
+  other: '其他证据'
+}
 
-const DISPUTE_FAULTS: { key: 'runner' | 'sender' | 'both' | 'none'; label: string }[] = [
-  { key: 'runner', label: '跑腿员全责' },
-  { key: 'sender', label: '发单方全责' },
-  { key: 'both', label: '双方责任' },
-  { key: 'none', label: '平台兜底' }
-]
+const ANOMALY_ORDER: AnomalyKind[] = ['timeout', 'damaged', 'lost', 'no_show', 'disputed']
 
 export default function OrderDetail() {
   const router = useRouter()
   const id = (router.params?.id || '') as string
-  const state = useStore()
-  const now = nowOf(state.clockMode)
-  const order = state.orders.find((o) => o.id === id)
+  const state = useErrandState()
+  const now = useNow()
+  const gate = usePageGate()
+  const role = loadUiRole() as PartyId
+  const order = id ? errandHelpers.order(state, id) : undefined
 
   const [cancelOpen, setCancelOpen] = useState(false)
-  const [cancelReason, setCancelReason] = useState(CANCEL_REASONS[0])
-  const [cancelNote, setCancelNote] = useState('')
-
+  const [cancelResult, setCancelResult] = useState<CancelOrderData | null>(null)
+  const [reportOpen, setReportOpen] = useState(false)
+  const [reportKind, setReportKind] = useState<AnomalyKind>('disputed')
+  const [reportClaim, setReportClaim] = useState('')
+  const [reportPhoto, setReportPhoto] = useState(false)
   const [stars, setStars] = useState(5)
   const [tags, setTags] = useState<string[]>([])
   const [comment, setComment] = useState('')
+  const [rateResult, setRateResult] = useState<{ targetDelta: number; selfDelta: number } | null>(null)
 
-  const [disputeOpen, setDisputeOpen] = useState(false)
-  const [fault, setFault] = useState<'runner' | 'sender' | 'both' | 'none'>('runner')
-  const [creditDelta, setCreditDelta] = useState(12)
-  const [compensation, setCompensation] = useState('10')
-  const [resolution, setResolution] = useState('')
+  const runnerScore = getScore(state.credit, defaultRunner.id, 'runner')
+  const posterScore = getScore(state.credit, defaultPoster.id, 'poster')
 
-  const [reportOpen, setReportOpen] = useState(false)
-  const [reportClaim, setReportClaim] = useState('')
-  const [reportKind, setReportKind] = useState<'damaged' | 'lost' | 'timeout' | 'no_show' | 'disputed'>(
-    'disputed'
+  const reportEvidence: OrderEvidence[] = useMemo(
+    () =>
+      reportPhoto
+        ? [
+            {
+              id: 'ev_report_ui',
+              kind: 'other',
+              note: '现场照片（演示占位）',
+              placeholder: true,
+              at: Date.now(),
+              by: role
+            }
+          ]
+        : [],
+    [reportPhoto, role]
   )
 
   if (!order) {
     return (
-      <View className="page">
+      <View className="page order-page">
         <NavBar title="订单详情" />
-        <View className="empty">订单不存在，可能已被重置</View>
+        <PageGate
+          phase={gate.phase}
+          forced={gate.forced}
+          title="订单详情"
+          onRetry={gate.retry}
+          onFinish={gate.finish}
+          onClear={gate.clear}
+        >
+          <View className="order-missing">
+            <Text className="order-missing__title">订单不存在或已被重置</Text>
+            <Text className="order-missing__text">返回工作台重新选择订单，或在场景实验室重置演示数据。</Text>
+            <View className="btn btn--primary" onClick={() => Taro.navigateBack()}>
+              返回
+            </View>
+          </View>
+        </PageGate>
+        <Toast />
       </View>
     )
   }
 
-  const meta = ORDER_TYPE_MAP[order.type]
-  const statusMeta = STATUS_META[order.status]
-  const abnormal = order.abnormalKind ? ABNORMAL_META[order.abnormalKind] : null
-  const dispute = order.disputeId ? state.disputes.find((d) => d.id === order.disputeId) : null
-  const overdue = now > order.deadlineAt && order.status !== 'COMPLETED' && order.status !== 'ABNORMAL'
-  const isSender = order.senderName === state.senderName
-  const isRunner = order.runnerId === state.currentRunnerId
-  const hasDeliveryPhoto = order.evidence.some((e) => e.label === '送达照片')
+  const flags = orderFlags(order, now)
+  const overdue = isOverdue(order, now)
+  const remain = remainingMinutes(order, now)
+  const perm = cancelPermission(order.stage, role)
+  const isPoster = order.posterId === defaultPoster.id
+  const isRunner = order.runnerId === defaultRunner.id
+  const participant = role === 'poster' ? isPoster : isRunner || order.stage === 'OPEN'
+  const creditCheck = checkRunnerCredit(order, runnerScore)
+  const activeNeedsCancelEntry =
+    participant &&
+    order.stage !== 'DONE' &&
+    order.stage !== 'CANCELLED' &&
+    !(role === 'runner' && order.stage === 'OPEN')
+
+  const stageMeta = STAGE_META[order.stage]
+  const myRating = role === 'poster' ? order.ratingByPoster : order.ratingByRunner
+  const otherRating = role === 'poster' ? order.ratingByRunner : order.ratingByPoster
+  const canRate = order.stage === 'DONE' && participant && !myRating
+  const allowedKinds = ANOMALY_ORDER.filter((kind) => ANOMALY_STAGE_MAP[kind].includes(order.stage))
+  const reportCheck = checkCancelEvidence(order.stage, reportEvidence, reportClaim)
+  const reportReady = reportClaim.trim().length >= 6 && reportCheck.ok
 
   const toggleTag = (tag: string) => {
     setTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]))
   }
 
-  const submitRating = () => {
-    actions.rateOrder(order.id, { stars, tags, comment: comment.trim() })
-    setComment('')
+  const accept = () => {
+    const res = errandActions.acceptOrder({
+      orderId: order.id,
+      runnerId: defaultRunner.id,
+      expectedRevision: order.revision,
+      idempotencyKey: `ui:${order.id}:${defaultRunner.id}`
+    })
+    if (res.ok) {
+      showToast(
+        res.code === 'IDEMPOTENT_REPLAY' ? '该单已接，重复提交已幂等返回' : '接单成功，请尽快取件',
+        'success'
+      )
+    } else {
+      showToast(res.message, 'danger')
+    }
   }
 
-  const submitArbitration = () => {
-    if (!dispute) return
-    if (resolution.trim().length < 4) {
-      actions.showToast('请写一句判责说明', 'danger')
+  const pick = () => {
+    const res = errandActions.pickOrder(order.id)
+    showToast(res.message, res.ok ? 'success' : 'danger')
+  }
+
+  const start = () => {
+    const res = errandActions.startDelivery(order.id)
+    showToast(res.message, res.ok ? 'success' : 'danger')
+  }
+
+  const deliver = () => {
+    const res = errandActions.markDelivered(order.id, { note: '送达交接点照片（演示占位）' })
+    showToast(
+      res.ok ? '已送达，等待发单方确认收货（跑腿员不能自行完成）' : res.message,
+      res.ok ? 'success' : 'danger'
+    )
+  }
+
+  const confirm = () => {
+    const res = errandActions.confirmOrder(order.id, defaultPoster.id)
+    showToast(
+      res.ok ? '已确认收货，悬赏已结算，双方可互相评价' : res.message,
+      res.ok ? 'success' : 'danger'
+    )
+  }
+
+  const onCancelSubmitted = (result: ReturnType<typeof errandActions.cancelOrder>) => {
+    if (!result.ok) {
+      showToast(result.message, 'danger')
       return
     }
-    actions.resolveDispute(dispute.id, {
-      fault,
-      creditDelta: fault === 'runner' || fault === 'both' ? creditDelta : 0,
-      compensation: Number(compensation) || 0,
-      resolution: resolution.trim()
-    })
-    setDisputeOpen(false)
-    setResolution('')
+    setCancelOpen(false)
+    setCancelResult(result.data)
+    const decision = result.data.decision
+    showToast(
+      decision.orderOutcome === 'OPEN'
+        ? `跑腿员已取消，订单回到待接单（跑腿员 ${decision.deltaRunner} 分）`
+        : `订单已取消，责任方：${responsibleLabel(decision.responsible)}`,
+      'success'
+    )
   }
 
   const submitReport = () => {
-    if (reportClaim.trim().length < 4) {
-      actions.showToast('请描述具体问题', 'danger')
+    if (!reportReady) {
+      showToast(reportCheck.message || '请填写至少 6 字问题描述', 'danger')
       return
     }
-    actions.openDispute({ orderId: order.id, kind: reportKind, claim: reportClaim.trim(), claimedBy: 'sender' })
+    const res = errandActions.raiseAnomaly({
+      orderId: order.id,
+      by: role,
+      kind: reportKind,
+      claim: reportClaim.trim(),
+      evidence: reportPhoto ? [{ kind: 'other', note: '现场照片（演示占位）' }] : [],
+      now: Date.now()
+    })
+    if (!res.ok) {
+      showToast(res.message, 'danger')
+      return
+    }
+    showToast('已报异常，等待平台判定', 'success')
     setReportOpen(false)
     setReportClaim('')
+    setReportPhoto(false)
   }
 
-  const callRunner = () => {
-    actions.showToast('已向跑腿员发送催单提醒（演示）', 'normal')
+  const submitRating = () => {
+    const res = errandActions.rateOrder({
+      orderId: order.id,
+      by: role,
+      stars,
+      tags,
+      comment: comment.trim(),
+      now: Date.now()
+    })
+    if (!res.ok) {
+      showToast(res.message, 'danger')
+      return
+    }
+    setRateResult({ targetDelta: res.data.targetDelta, selfDelta: res.data.selfDelta })
+    setComment('')
+    const capped = stars >= 4 && res.data.targetDelta === 0
+    showToast(
+      capped
+        ? '评价已提交，对方信用 +0（今日加分已达上限），我方 0'
+        : `评价已提交，对方信用 ${res.data.targetDelta >= 0 ? '+' : ''}${res.data.targetDelta}，我方 0`,
+      'success'
+    )
   }
+
+  const cancelEntry = (extraClass = '') => (
+    <View
+      className={`btn grow ${perm.allowed ? 'btn--danger' : 'btn--disabled'} ${extraClass}`}
+      onClick={() => {
+        if (perm.allowed) setCancelOpen(true)
+        else showToast(perm.message, 'normal')
+      }}
+    >
+      取消订单
+    </View>
+  )
 
   return (
     <View className="page order-page">
@@ -113,557 +260,615 @@ export default function OrderDetail() {
         title="订单详情"
         subtitle={order.no}
         right={
-          <Text
-            className="order-copy"
-            onClick={() => {
-              Taro.setClipboardData({ data: order.no })
-            }}
-          >
+          <Text className="order-copy" onClick={() => Taro.setClipboardData({ data: order.no })}>
             复制单号
           </Text>
         }
       />
 
-      <View className="order-body">
-        <View className="status-hero">
-          <View className="between">
-            <View className="grow">
-              <View className="row gap-8">
-                <Text className="status-hero__label">{statusMeta.label}</Text>
-                {abnormal ? <Text className="status-hero__abn">· {abnormal.label}</Text> : null}
-              </View>
-              <Text className="status-hero__hint">
-                {order.cancellation
-                  ? `已被${order.cancellation.by === 'sender' ? '发单方' : '跑腿员'}取消：${order.cancellation.reason}`
-                  : abnormal
-                  ? abnormal.hint
-                  : statusMeta.hint}
-              </Text>
-            </View>
-            <View className="status-hero__time">
-              <Text className={`status-hero__countdown ${overdue ? 'status-hero__countdown--danger' : ''}`}>
-                {order.status === 'COMPLETED' ? '已结清' : deadlineText(order.deadlineAt, now)}
-              </Text>
-              <Text className="status-hero__deadline">{fmtClock(order.deadlineAt)} 截止</Text>
-            </View>
-          </View>
-
-          <View className="status-hero__progress">
-            <StatusProgress order={order} />
-          </View>
-
-          {overdue && !abnormal ? (
-            <View className="inline-alert">
-              订单已超出约定时限，发单方可发起超时争议，平台将按延迟时长判责。
-            </View>
-          ) : null}
-          {order.lateMinutes ? (
-            <View className="inline-alert">实际送达比约定时间晚了 {order.lateMinutes} 分钟。</View>
-          ) : null}
-        </View>
-
-        <View className="detail-card">
-          <View className="row gap-10">
-            <TypeBadge order={order} />
-            <View className="grow">
-              <View className="row gap-6">
-                <Text className="detail-card__type">{meta.label}</Text>
-                <Text className="detail-card__no">{order.no}</Text>
-              </View>
-              <Text className="detail-card__title">{order.title}</Text>
-            </View>
-            <StatusPill order={order} />
-          </View>
-
-          {order.desc ? <Text className="detail-card__desc">{order.desc}</Text> : null}
-
-          <View className="kv-list">
-            <View className="kv">
-              <Text className="kv__key">取件地点</Text>
-              <Text className="kv__value">{order.fromWhere}</Text>
-            </View>
-            <View className="kv">
-              <Text className="kv__key">送达地址</Text>
-              <Text className="kv__value">{order.address}</Text>
-            </View>
-            <View className="kv">
-              <Text className="kv__key">悬赏金额</Text>
-              <Text className="kv__value kv__value--gold">{money(order.bounty)}（平台托管）</Text>
-            </View>
-            <View className="kv">
-              <Text className="kv__key">发单方</Text>
-              <Text className="kv__value">{order.senderName}</Text>
-            </View>
-            <View className="kv">
-              <Text className="kv__key">跑腿员</Text>
-              <Text className="kv__value">{order.runnerName || '待接单'}</Text>
-            </View>
-            <View className="kv">
-              <Text className="kv__key">创建时间</Text>
-              <Text className="kv__value">{fmtDateTime(order.createdAt)}</Text>
-            </View>
-          </View>
-
-          {order.redlineFlags.length ? (
-            <View className="flag-inline">
-              {order.redlineFlags.map((f) => (
-                <Text className="flag-inline__item" key={f}>
-                  {f}
-                </Text>
-              ))}
-            </View>
-          ) : null}
-        </View>
-
-        <View className="detail-card">
-          <View className="between">
-            <View className="section-title">证据链</View>
-            <Text className="tiny muted">
-              {order.evidence.length} 张 · 送达需拍照留证
-            </Text>
-          </View>
-
-          {order.evidence.length ? (
-            <View className="photo-grid">
-              {order.evidence.map((ev) => (
-                <View className="photo" key={ev.id}>
-                  <View className={`photo__img photo__img--${ev.tint}`}>
-                    <Text className="photo__badge">模拟图</Text>
-                  </View>
-                  <Text className="photo__label">{ev.label}</Text>
-                  <Text className="photo__note">{ev.note}</Text>
-                  <Text className="photo__time">{fmtClock(ev.at)}</Text>
-                </View>
-              ))}
-            </View>
-          ) : (
-            <View className="photo-empty">暂无照片证据，出现争议时平台无法判断交接状态</View>
-          )}
-
-          {isRunner && order.status === 'DELIVERING' && !hasDeliveryPhoto ? (
-            <View
-              className="btn btn--ghost"
-              style={{ marginTop: '12px' }}
-              onClick={() => {
-                actions.addEvidence(order.id, '送达照片', '送达交接点照片（占位图模拟）')
-                actions.showToast('已拍摄送达照片', 'success')
-              }}
-            >
-              拍摄送达照片
-            </View>
-          ) : null}
-        </View>
-
-        <View className="detail-card">
-          <View className="section-title">订单进度</View>
-          <View className="timeline">
-            {order.timeline.map((item) => (
-              <View className="timeline__item" key={item.id}>
-                <View className="timeline__rail">
-                  <View
-                    className={`timeline__dot ${
-                      item.tone === 'danger'
-                        ? 'timeline__dot--danger'
-                        : item.tone === 'warn'
-                        ? 'timeline__dot--warn'
-                        : item.tone === 'success'
-                        ? 'timeline__dot--success'
-                        : ''
-                    }`}
-                  />
-                  <View className="timeline__line" />
-                </View>
-                <View className="grow timeline__content">
-                  <View className="between">
-                    <Text className="timeline__title">{item.title}</Text>
-                    <Text className="tiny muted">{fmtDateTime(item.at)}</Text>
-                  </View>
-                  {item.detail ? <Text className="timeline__detail">{item.detail}</Text> : null}
-                  <Text className="tiny muted">{item.actor}</Text>
-                </View>
-              </View>
-            ))}
-          </View>
-        </View>
-
-        {dispute ? (
-          <View className={`detail-card dispute-block ${dispute.status === 'open' ? 'dispute-block--open' : ''}`}>
+      <PageGate
+        phase={gate.phase}
+        forced={gate.forced}
+        title="订单详情"
+        onRetry={gate.retry}
+        onFinish={gate.finish}
+        onClear={gate.clear}
+      >
+        <View className="order-body">
+          <View className={`status-hero ${overdue ? 'status-hero--danger' : ''}`}>
             <View className="between">
-              <View className="section-title">争议记录</View>
-              <View className={`pill ${dispute.status === 'open' ? 'dispute-state--open' : 'dispute-state--done'}`}>
-                {dispute.status === 'open' ? '待判责' : '已判责'}
+              <View className="grow">
+                <View className="row gap-8">
+                  <Text className="status-hero__label">{stageMeta.label}</Text>
+                  {order.anomaly && order.anomaly.pending ? (
+                    <Text className="status-hero__abn">· 争议待判定</Text>
+                  ) : null}
+                  {order.autoConfirmed ? <Text className="status-hero__abn">· 超时自动确认</Text> : null}
+                </View>
+                <Text className="status-hero__hint">{stageMeta.hint}</Text>
+              </View>
+              <View className="status-hero__time">
+                <Text className={`status-hero__countdown ${overdue ? 'status-hero__countdown--danger' : ''}`}>
+                  {order.stage === 'DONE'
+                    ? '已结清'
+                    : order.stage === 'CANCELLED'
+                    ? '已终止'
+                    : deadlineText(order.promisedDeliverAt, now)}
+                </Text>
+                <Text className="status-hero__deadline">
+                  {order.stage === 'DONE' || order.stage === 'CANCELLED'
+                    ? fmtDateTime(order.completedAt || order.cancelledAt || now)
+                    : `${fmtClock(order.promisedDeliverAt)} 承诺送达`}
+                </Text>
               </View>
             </View>
-            <Text className="dispute-claim">{dispute.claim}</Text>
-            <Text className="tiny muted">
-              由{dispute.claimedBy === 'sender' ? '发单方' : '跑腿员'}发起 · {fmtDateTime(dispute.createdAt)}
-            </Text>
-            {dispute.status === 'resolved' ? (
-              <View className="dispute-outcome">
-                <Text className="dispute-outcome__text">{dispute.resolution}</Text>
-                <View className="row gap-6" style={{ marginTop: '6px' }}>
-                  <View className="mini-tag mini-tag--warn">信用 {dispute.creditDelta}</View>
-                  <View className="mini-tag">赔付 {money(dispute.compensation)}</View>
-                  <View className="mini-tag">
-                    {dispute.fault === 'runner'
-                      ? '跑腿员全责'
-                      : dispute.fault === 'sender'
-                      ? '发单方全责'
-                      : dispute.fault === 'both'
-                      ? '双方责任'
-                      : '平台兜底'}
-                  </View>
-                </View>
+
+            <View className="status-hero__progress">
+              <StatusProgress order={order} />
+            </View>
+
+            {overdue ? (
+              <View className="inline-alert inline-alert--danger">
+                已超过承诺送达时间 {Math.abs(remain)} 分钟，系统已记录为超时证据，可能触发判责。
               </View>
             ) : null}
-            {state.role === 'admin' && dispute.status === 'open' ? (
-              <View
-                className="btn btn--primary"
-                style={{ marginTop: '12px' }}
-                onClick={() => {
-                  setDisputeOpen(true)
-                  setResolution('')
-                  setCompensation(String(dispute.kind === 'damaged' ? 45 : 10))
-                }}
-              >
-                处理这条争议
+            {order.lateMinutes ? (
+              <View className="inline-alert inline-alert--danger">
+                实际送达比承诺时间晚 {order.lateMinutes} 分钟，将按规则 A 判责。
+              </View>
+            ) : null}
+            {order.stage === 'CONFIRMING' && flags.autoConfirmDeadline ? (
+              <View className="inline-alert">
+                送达 ≠ 完成：等待发单方确认收货；若不操作，将在{' '}
+                {fmtDateTime(flags.autoConfirmDeadline)} 自动确认（送达满 {AUTO_CONFIRM_HOURS} 小时）。
+              </View>
+            ) : null}
+            {order.anomaly && order.anomaly.pending ? (
+              <View className="inline-alert inline-alert--danger">
+                争议待判定：{ANOMALY_META[order.anomaly.kind].label} · {order.anomaly.claim}
               </View>
             ) : null}
           </View>
-        ) : null}
 
-        {order.status === 'COMPLETED' ? (
           <View className="detail-card">
-            <View className="section-title">服务评价</View>
-            {order.rating ? (
-              <View className="rating-view">
+            <View className="row gap-10">
+              <TypeBadge order={order} />
+              <View className="grow">
                 <View className="row gap-6">
-                  <View className="stars">
+                  <Text className="detail-card__type">
+                    {order.type === 'takeout' ? '代取外卖' : order.type === 'purchase' ? '代买商品' : '代送物品'}
+                  </Text>
+                  <Text className="detail-card__no">{order.no}</Text>
+                </View>
+                <Text className="detail-card__title">{order.title}</Text>
+              </View>
+              <StatusPill order={order} />
+            </View>
+
+            {order.desc ? <Text className="detail-card__desc">{order.desc}</Text> : null}
+
+            <View className="kv-list">
+              <View className="kv">
+                <Text className="kv__key">取件地点</Text>
+                <Text className="kv__value">
+                  {order.pickup.address}
+                  {order.pickup.note ? ` · ${order.pickup.note}` : ''}
+                </Text>
+              </View>
+              <View className="kv">
+                <Text className="kv__key">送达地址</Text>
+                <Text className="kv__value">{order.dropoff.address}</Text>
+              </View>
+              <View className="kv">
+                <Text className="kv__key">悬赏金额</Text>
+                <Text className="kv__value kv__value--gold">{money(order.bounty)}（平台托管）</Text>
+              </View>
+              <View className="kv">
+                <Text className="kv__key">发单方</Text>
+                <Text className="kv__value">{order.posterName}</Text>
+              </View>
+              <View className="kv">
+                <Text className="kv__key">跑腿员</Text>
+                <Text className="kv__value">{order.runnerName || '待接单'}</Text>
+              </View>
+              <View className="kv">
+                <Text className="kv__key">创建时间</Text>
+                <Text className="kv__value">{fmtDateTime(order.createdAt)}</Text>
+              </View>
+              <View className="kv">
+                <Text className="kv__key">承诺送达</Text>
+                <Text className="kv__value">{fmtDateTime(order.promisedDeliverAt)}</Text>
+              </View>
+            </View>
+
+            {order.goods && order.goods.length ? (
+              <View className="goods-list">
+                <Text className="goods-list__title">商品清单 · 预估价 {money(order.estimatedGoodsPrice || 0)}</Text>
+                {order.goods.map((g, i) => (
+                  <Text className="goods-list__item" key={i}>
+                    · {g.name} × {g.qty}
+                    {g.price ? ` · ${money(g.price)}` : ''}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
+          </View>
+
+          <View className="detail-card">
+            <View className="between">
+              <View className="section-title">定位与预计送达（P1）</View>
+              <View className="p1-tag">演示占位</View>
+            </View>
+            <View className="kv-list">
+              <View className="kv">
+                <Text className="kv__key">取件点</Text>
+                <Text className="kv__value">{order.pickup.address}</Text>
+              </View>
+              <View className="kv">
+                <Text className="kv__key">送达点</Text>
+                <Text className="kv__value">{order.dropoff.address}</Text>
+              </View>
+              <View className="kv">
+                <Text className="kv__key">距离</Text>
+                <Text className="kv__value">
+                  {order.distanceKm
+                    ? `取件 ${order.distanceKm.pickup} km · 全程 ${order.distanceKm.total} km`
+                    : '未选点，暂无距离'}
+                </Text>
+              </View>
+              <View className="kv">
+                <Text className="kv__key">送达坐标</Text>
+                <Text className="kv__value">
+                  {order.dropoff.lat !== undefined && order.dropoff.lng !== undefined
+                    ? `${order.dropoff.lat}, ${order.dropoff.lng}`
+                    : '仅保存文字地址'}
+                </Text>
+              </View>
+            </View>
+            <Text className="p1-note">
+              P1 仅做 mock 字段展示：不接地图 SDK、无实时轨迹、无定位权限；时间点由时限档位计算。
+            </Text>
+          </View>
+
+          <View className="detail-card">
+            <View className="between">
+              <View className="section-title">接单信用门槛</View>
+              <View className="pill credit-req-pill">{creditRequirementLabel(order.creditRequirement)}</View>
+            </View>
+            <View className="kv-list">
+              <View className="kv">
+                <Text className="kv__key">要求</Text>
+                <Text className="kv__value">{creditRequirementLabel(order.creditRequirement)}</Text>
+              </View>
+              <View className="kv">
+                <Text className="kv__key">我的跑腿信用</Text>
+                <Text className="kv__value">{runnerScore}</Text>
+              </View>
+              {!creditCheck.ok ? (
+                <View className="kv">
+                  <Text className="kv__key">差额</Text>
+                  <Text className="kv__value kv__value--danger">差 {creditCheck.shortfall} 分</Text>
+                </View>
+              ) : null}
+              <View className="kv">
+                <Text className="kv__key">我的发单信用</Text>
+                <Text className="kv__value">{posterScore}</Text>
+              </View>
+            </View>
+            <Text className="p1-note">
+              门槛只校验跑腿员信用分；已有跑腿员接单后锁定，修改需取消后重发。
+            </Text>
+          </View>
+
+          <View className="detail-card">
+            <View className="between">
+              <View className="section-title">证据链</View>
+              <Text className="tiny muted">{order.evidence.length} 张 · 送达需拍照留证</Text>
+            </View>
+            {order.evidence.length ? (
+              <View className="photo-grid">
+                {order.evidence.map((ev) => (
+                  <View className="photo" key={ev.id}>
+                    <View className="photo__img">
+                      <Text className="photo__badge">模拟图</Text>
+                    </View>
+                    <Text className="photo__label">{EVIDENCE_LABEL[ev.kind]}</Text>
+                    <Text className="photo__note">{ev.note}</Text>
+                    <Text className="photo__time">{fmtClock(ev.at)}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View className="photo-empty">暂无照片证据，出现争议时平台无法判断交接状态</View>
+            )}
+          </View>
+
+          {order.cancellation ? (
+            <View className="detail-card cancel-record">
+              <View className="between">
+                <View className="section-title">取消与责任判定</View>
+                <View className="pill cancel-record__pill">
+                  {responsibleLabel(order.cancellation.responsible)}
+                </View>
+              </View>
+              <View className="kv-list">
+                <View className="kv">
+                  <Text className="kv__key">取消阶段</Text>
+                  <Text className="kv__value">{STAGE_LABEL[order.cancellation.stageAtCancel]}</Text>
+                </View>
+                <View className="kv">
+                  <Text className="kv__key">发起方</Text>
+                  <Text className="kv__value">
+                    {order.cancellation.initiator === 'poster' ? '发单方' : '跑腿员'}
+                  </Text>
+                </View>
+                <View className="kv">
+                  <Text className="kv__key">取消原因</Text>
+                  <Text className="kv__value">{CANCEL_REASON_LABEL[order.cancellation.reasonCode]}</Text>
+                </View>
+                <View className="kv">
+                  <Text className="kv__key">扣分结果</Text>
+                  <Text className="kv__value kv__value--danger">
+                    发单方 {order.cancellation.deltaPoster} · 跑腿员 {order.cancellation.deltaRunner}
+                  </Text>
+                </View>
+                <View className="kv">
+                  <Text className="kv__key">申诉截止</Text>
+                  <Text className="kv__value">{fmtDateTime(order.cancellation.appealDeadlineAt)}</Text>
+                </View>
+              </View>
+              <View className="verdict-list">
+                {order.cancellation.ruleRefs.map((ref, i) => (
+                  <Text className="verdict-list__item" key={i}>
+                    · {ref}
+                  </Text>
+                ))}
+              </View>
+              {order.cancellation.verdict.disposition.warnings.length ? (
+                <View className="verdict-warn">
+                  {order.cancellation.verdict.disposition.warnings.map((w, i) => (
+                    <Text className="verdict-warn__item" key={i}>
+                      {w}
+                    </Text>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          {order.stage === 'DONE' ? (
+            <View className="detail-card">
+              <View className="section-title">服务评价</View>
+              <Text className="rate-note">
+                评价只改被评方对应身份分，评价方自身恒为 0；同一订单每人仅 1 次。
+              </Text>
+              {myRating ? (
+                <View className="rating-view">
+                  <View className="row gap-6">
+                    <View className="stars">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Text className={`star ${n <= myRating.stars ? 'star--on' : ''}`} key={n}>
+                          ★
+                        </Text>
+                      ))}
+                    </View>
+                    <Text className="tiny muted">{fmtDateTime(myRating.at)}</Text>
+                  </View>
+                  {myRating.tags.length ? (
+                    <View className="wrap-row" style={{ marginTop: '8px' }}>
+                      {myRating.tags.map((t) => (
+                        <View className="mini-tag" key={t}>
+                          {t}
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                  <Text className="rating-comment">{myRating.comment || '未填写文字评价'}</Text>
+                  <Text className="rating-self">我的信用变动：0（评价方不加分）</Text>
+                </View>
+              ) : canRate ? (
+                <View className="rating-form">
+                  <View className="stars stars--input">
                     {[1, 2, 3, 4, 5].map((n) => (
-                      <Text className={`star ${n <= order.rating!.stars ? 'star--on' : ''}`} key={n}>
+                      <Text className={`star ${n <= stars ? 'star--on' : ''}`} key={n} onClick={() => setStars(n)}>
                         ★
                       </Text>
                     ))}
+                    <Text className="tiny muted" style={{ marginLeft: '6px' }}>
+                      {stars} 星
+                    </Text>
                   </View>
-                  <Text className="tiny muted">{fmtDateTime(order.rating.at)}</Text>
-                  {order.rating.flagged ? (
-                    <View className="mini-tag mini-tag--danger">疑似异常评价</View>
-                  ) : null}
-                </View>
-                {order.rating.tags.length ? (
-                  <View className="wrap-row" style={{ marginTop: '8px' }}>
-                    {order.rating.tags.map((t) => (
-                      <View className="mini-tag" key={t}>
+                  <View className="wrap-row">
+                    {RATING_TAGS.map((t) => (
+                      <View
+                        className={`chip chip--mini ${tags.includes(t) ? 'chip--active' : ''}`}
+                        key={t}
+                        onClick={() => toggleTag(t)}
+                      >
                         {t}
                       </View>
                     ))}
                   </View>
-                ) : null}
-                {order.rating.comment ? (
-                  <Text className="rating-comment">{order.rating.comment}</Text>
+                  <Textarea
+                    className="textarea"
+                    placeholder="说说这次代办体验（低于 3 星请写明原因）"
+                    value={comment}
+                    onInput={(e) => setComment(e.detail.value)}
+                  />
+                  <View className="btn btn--primary" onClick={submitRating}>
+                    提交评价
+                  </View>
+                  {rateResult ? (
+                    <Text className="rating-self">
+                      本次评价：对方信用 {rateResult.targetDelta >= 0 ? '+' : ''}
+                      {rateResult.targetDelta}，我方 {rateResult.selfDelta}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : (
+                <View className="photo-empty">当前身份不是该订单参与方，无法评价</View>
+              )}
+
+              {otherRating ? (
+                <View className="rating-other">
+                  <Text className="rating-other__title">对方评价</Text>
+                  <View className="row gap-6">
+                    <View className="stars">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Text className={`star ${n <= otherRating.stars ? 'star--on' : ''}`} key={n}>
+                          ★
+                        </Text>
+                      ))}
+                    </View>
+                    <Text className="tiny muted">{fmtDateTime(otherRating.at)}</Text>
+                  </View>
+                  <Text className="rating-comment">{otherRating.comment || '未填写文字评价'}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View className="detail-card">
+            <View className="section-title">订单进度</View>
+            <View className="timeline">
+              {order.timeline.map((item) => (
+                <View className="timeline__item" key={item.id}>
+                  <View className="timeline__rail">
+                    <View
+                      className={`timeline__dot ${
+                        item.tone === 'danger'
+                          ? 'timeline__dot--danger'
+                          : item.tone === 'warn'
+                          ? 'timeline__dot--warn'
+                          : item.tone === 'success'
+                          ? 'timeline__dot--success'
+                          : ''
+                      }`}
+                    />
+                    <View className="timeline__line" />
+                  </View>
+                  <View className="grow timeline__content">
+                    <View className="between">
+                      <Text className="timeline__title">{item.title}</Text>
+                      <Text className="tiny muted">{fmtDateTime(item.at)}</Text>
+                    </View>
+                    {item.detail ? <Text className="timeline__detail">{item.detail}</Text> : null}
+                    <Text className="tiny muted">{item.actor}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
+
+          <View className="order-bottom-space" />
+        </View>
+      </PageGate>
+
+      {gate.phase === 'ready' ? (
+        <View className="order-actions">
+          {!participant ? (
+            <View className="btn btn--disabled grow">
+              当前{roleLabel(role)}演示账号不是该单参与方，仅可查看
+            </View>
+          ) : order.stage === 'DONE' || order.stage === 'CANCELLED' ? (
+            <View className="btn grow" onClick={() => Taro.navigateBack()}>
+              订单已结束，返回列表
+            </View>
+          ) : role === 'runner' ? (
+            <View>
+              <View className="action-row">
+                {order.stage === 'OPEN' ? (
+                  <View className="btn btn--primary grow" onClick={accept}>
+                    立即接单
+                  </View>
+                ) : !isRunner ? (
+                  <View className="btn btn--disabled grow">
+                    该单由{order.runnerName || '其他跑腿员'}负责，当前账号无法操作
+                  </View>
+                ) : order.stage === 'ACCEPTED' ? (
+                  <View className="btn btn--primary grow" onClick={pick}>
+                    拍照取件
+                  </View>
+                ) : order.stage === 'PICKED' ? (
+                  <View className="btn btn--primary grow" onClick={start}>
+                    开始配送
+                  </View>
+                ) : order.stage === 'DELIVERING' ? (
+                  <View className="btn btn--primary grow" onClick={deliver}>
+                    拍照并送达
+                  </View>
                 ) : (
-                  <Text className="rating-comment muted">未填写文字评价</Text>
+                  <View className="btn btn--disabled grow">等待发单方确认收货</View>
                 )}
               </View>
-            ) : isSender ? (
-              <View className="rating-form">
-                <View className="stars stars--input">
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <Text
-                      className={`star ${n <= stars ? 'star--on' : ''}`}
-                      key={n}
-                      onClick={() => setStars(n)}
-                    >
-                      ★
-                    </Text>
-                  ))}
-                  <Text className="tiny muted" style={{ marginLeft: '6px' }}>
-                    {stars} 星
-                  </Text>
-                </View>
-                <View className="wrap-row">
-                  {RATING_TAGS.map((t) => (
-                    <View
-                      className={`chip chip--mini ${tags.includes(t) ? 'chip--active' : ''}`}
-                      key={t}
-                      onClick={() => toggleTag(t)}
-                    >
-                      {t}
-                    </View>
-                  ))}
-                </View>
-                <Textarea
-                  className="textarea"
-                  placeholder="说说这次代办体验（低于 3 星请写明原因，避免被判定为恶意差评）"
-                  value={comment}
-                  onInput={(e) => setComment(e.detail.value)}
-                />
-                <View className="btn btn--primary" onClick={submitRating}>
-                  提交评价
-                </View>
+              <View className="action-row">
+                {order.stage === 'DELIVERING' ? (
+                  <View className="btn grow" onClick={() => setReportOpen(true)}>
+                    报异常
+                  </View>
+                ) : null}
+                {activeNeedsCancelEntry ? cancelEntry() : null}
               </View>
-            ) : (
-              <View className="photo-empty">跑腿员与平台暂未收到评价</View>
-            )}
-          </View>
-        ) : null}
-
-        <View className="detail-card">
-          <View className="section-title">平台红线</View>
-          {RED_LINES.map((r) => (
-            <View className="redline" key={r.title}>
-              <Text className="redline__title">{r.title}</Text>
-              <Text className="redline__detail">{r.detail}</Text>
+              {order.stage === 'DELIVERING' || order.stage === 'CONFIRMING' ? (
+                <Text className="action-hint">
+                  送达 ≠ 完成：进入待确认后必须由发单方确认，或满 24 小时自动确认；跑腿员没有自行完成入口。
+                </Text>
+              ) : null}
             </View>
-          ))}
+          ) : (
+            <View>
+              <View className="action-row">
+                {order.stage === 'CONFIRMING' || order.stage === 'DELIVERED' ? (
+                  <View className="btn grow" onClick={() => setReportOpen(true)}>
+                    未收到 / 有问题
+                  </View>
+                ) : null}
+                {order.stage === 'CONFIRMING' || order.stage === 'DELIVERED' ? (
+                  <View className="btn btn--primary grow" onClick={confirm}>
+                    确认收货
+                  </View>
+                ) : null}
+                {order.stage === 'DELIVERING' ? (
+                  <View className="btn btn--primary grow" onClick={() => setReportOpen(true)}>
+                    报异常（配送中）
+                  </View>
+                ) : null}
+                {order.stage === 'OPEN' || order.stage === 'ACCEPTED' || order.stage === 'PICKED' ? (
+                  <View className="btn grow" onClick={() => Taro.navigateBack()}>
+                    返回等待进度
+                  </View>
+                ) : null}
+              </View>
+              <View className="action-row">
+                {activeNeedsCancelEntry ? cancelEntry() : null}
+              </View>
+            </View>
+          )}
         </View>
+      ) : null}
 
-        <View className="order-bottom-space" />
-      </View>
-
-      <View className="order-actions">
-        {state.role === 'runner' ? (
-          order.status === 'ACCEPTED' ? (
-            <View className="btn btn--primary grow" onClick={() => actions.pickOrder(order.id)}>
-              拍照取件
-            </View>
-          ) : order.status === 'PICKED' ? (
-            <View className="btn btn--primary grow" onClick={() => actions.startDelivery(order.id)}>
-              开始配送
-            </View>
-          ) : order.status === 'DELIVERING' ? (
-            <View className="row gap-10" style={{ width: '100%' }}>
-              <View
-                className="btn grow"
-                onClick={() => {
-                  actions.addEvidence(order.id, '送达照片', '送达交接点照片（占位图模拟）')
-                  actions.showToast('已拍摄送达照片', 'success')
-                }}
-              >
-                拍照
-              </View>
-              <View className="btn btn--primary grow" onClick={() => actions.deliverOrder(order.id)}>
-                确认送达
-              </View>
-            </View>
-          ) : order.status === 'CONFIRMING' ? (
-            <View className="btn grow" onClick={callRunner}>
-              等待发单方确认，催一下
-            </View>
-          ) : (
-            <View className="btn btn--disabled grow">
-              {order.status === 'COMPLETED' ? '订单已完成' : '当前状态无需操作'}
-            </View>
-          )
-        ) : null}
-
-        {state.role === 'sender' ? (
-          order.status === 'PENDING' ? (
-            <View className="btn btn--danger grow" onClick={() => setCancelOpen(true)}>
-              取消订单
-            </View>
-          ) : order.status === 'CONFIRMING' || order.status === 'DELIVERED' ? (
-            <View className="row gap-10" style={{ width: '100%' }}>
-              <View className="btn grow" onClick={() => setReportOpen(true)}>
-                申请仲裁
-              </View>
-              <View className="btn btn--primary grow" onClick={() => actions.confirmOrder(order.id)}>
-                确认送达
-              </View>
-            </View>
-          ) : order.status === 'COMPLETED' ? (
-            <View className="btn grow" onClick={() => Taro.navigateBack()}>
-              订单已完成，返回列表
-            </View>
-          ) : order.status === 'ABNORMAL' && !dispute ? (
-            <View className="btn btn--danger grow" onClick={() => setReportOpen(true)}>
-              申请平台仲裁
-            </View>
-          ) : (
-            <View className="btn grow" onClick={callRunner}>
-              催一下跑腿员
-            </View>
-          )
-        ) : null}
-
-        {state.role === 'admin' ? (
-          <View className="row gap-10" style={{ width: '100%' }}>
-            {dispute && dispute.status === 'open' ? (
-              <View className="btn btn--primary grow" onClick={() => setDisputeOpen(true)}>
-                处理纠纷
-              </View>
-            ) : null}
-            {order.runnerId ? (
-              <View
-                className="btn btn--danger grow"
-                onClick={() => actions.toggleFreeze(order.runnerId as string)}
-              >
-                冻结 / 解冻跑腿员
-              </View>
-            ) : (
-              <View className="btn grow" onClick={() => Taro.navigateBack()}>
-                返回订单总览
-              </View>
-            )}
-          </View>
-        ) : null}
-      </View>
+      <CancelSheet
+        visible={cancelOpen}
+        order={order}
+        role={role}
+        onClose={() => setCancelOpen(false)}
+        onSubmitted={onCancelSubmitted}
+      />
 
       <Sheet
-        visible={cancelOpen}
-        title="取消订单"
-        subtitle="接单后取消会向跑腿员补偿 3 元，并计入爽约记录"
-        onClose={() => setCancelOpen(false)}
+        visible={!!cancelResult}
+        title="取消结果"
+        subtitle={cancelResult ? `${order.no} · ${responsibleLabel(cancelResult.decision.responsible)}` : ''}
+        onClose={() => setCancelResult(null)}
         footer={
           <View className="sheet-actions">
-            <View className="btn grow" onClick={() => setCancelOpen(false)}>
-              不取消
-            </View>
-            <View
-              className="btn btn--danger grow"
-              onClick={() => {
-                actions.cancelOrder(
-                  order.id,
-                  'sender',
-                  cancelNote.trim() ? `${cancelReason}（${cancelNote.trim()}）` : cancelReason
-                )
-                setCancelOpen(false)
-              }}
-            >
-              确认取消
+            <View className="btn btn--primary grow" onClick={() => setCancelResult(null)}>
+              知道了
             </View>
           </View>
         }
       >
-        <View className="wrap-row" style={{ marginBottom: '14px' }}>
-          {CANCEL_REASONS.map((r) => (
-            <View
-              key={r}
-              className={`chip ${cancelReason === r ? 'chip--active' : ''}`}
-              onClick={() => setCancelReason(r)}
-            >
-              {r}
+        {cancelResult ? (
+          <View className="cancel-result">
+            <View className="cancel-result__headline">
+              责任归属：{responsibleLabel(cancelResult.decision.responsible)}
             </View>
-          ))}
-        </View>
-        <View className="field">
-          <Text className="field__label">补充说明（选填）</Text>
-          <Input
-            className="input"
-            placeholder="例如：临时有课，改天再办"
-            value={cancelNote}
-            onInput={(e) => setCancelNote(e.detail.value)}
-          />
-        </View>
+            <View className="cancel-result__grid">
+              <View className="cancel-result__cell">
+                <Text className="cancel-result__num">{cancelResult.decision.deltaPoster}</Text>
+                <Text className="cancel-result__label">发单方扣分</Text>
+              </View>
+              <View className="cancel-result__cell">
+                <Text className="cancel-result__num">{cancelResult.decision.deltaRunner}</Text>
+                <Text className="cancel-result__label">跑腿员扣分</Text>
+              </View>
+              <View className="cancel-result__cell">
+                <Text className="cancel-result__num">
+                  {cancelResult.decision.orderOutcome === 'OPEN' ? '待接单' : '已取消'}
+                </Text>
+                <Text className="cancel-result__label">订单去向</Text>
+              </View>
+            </View>
+            <View className="cancel-result__mine">
+              本次对你（{roleLabel(role)}）的信用影响：
+              {role === 'poster' ? cancelResult.decision.deltaPoster : cancelResult.decision.deltaRunner} 分
+            </View>
+            <Text className="cancel-result__title">判定依据</Text>
+            {cancelResult.decision.verdict.basis.map((b, i) => (
+              <Text className="cancel-result__item" key={i}>
+                · {b}
+              </Text>
+            ))}
+            {cancelResult.decision.warnings.length ? (
+              <View className="verdict-warn">
+                {cancelResult.decision.warnings.map((w, i) => (
+                  <Text className="verdict-warn__item" key={i}>
+                    {w}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
+            <Text className="cancel-result__foot">
+              非责任方记 0 分流水；取消记录已写入双方信用记录，可在「我的」按身份查看。
+            </Text>
+          </View>
+        ) : null}
       </Sheet>
 
       <Sheet
         visible={reportOpen}
-        title="申请平台仲裁"
-        subtitle="争议会让订单转为异常，由平台判责与赔付"
+        title={order.stage === 'CONFIRMING' || order.stage === 'DELIVERED' ? '未收到 / 有问题' : '报异常'}
+        subtitle={`${order.no} · ${stageMeta.label}`}
         onClose={() => setReportOpen(false)}
         footer={
           <View className="sheet-actions">
             <View className="btn grow" onClick={() => setReportOpen(false)}>
               取消
             </View>
-            <View className="btn btn--primary grow" onClick={submitReport}>
-              提交争议
+            <View
+              className={`btn grow ${reportReady ? 'btn--primary' : 'btn--disabled'}`}
+              onClick={submitReport}
+            >
+              提交
             </View>
           </View>
         }
       >
-        <View className="field" style={{ marginBottom: '14px' }}>
-          <Text className="field__label">问题类型</Text>
+        <View className="report-sheet">
+          <Text className="report-sheet__label">问题类型</Text>
           <View className="wrap-row">
-            {(['damaged', 'lost', 'timeout', 'no_show', 'disputed'] as const).map((k) => (
+            {allowedKinds.map((kind) => (
               <View
-                key={k}
-                className={`chip ${reportKind === k ? 'chip--active' : ''}`}
-                onClick={() => setReportKind(k)}
+                key={kind}
+                className={`chip chip--mini ${reportKind === kind ? 'chip--active' : ''}`}
+                onClick={() => setReportKind(kind)}
               >
-                {ABNORMAL_META[k].label}
+                {ANOMALY_META[kind].label}
               </View>
             ))}
           </View>
-        </View>
-        <View className="field">
-          <Text className="field__label">争议描述</Text>
+          <Text className="report-sheet__label">情况说明</Text>
           <Textarea
             className="textarea"
-            placeholder="写清发生了什么、你的诉求"
+            placeholder="写清发生了什么、你的诉求（至少 6 字）"
             value={reportClaim}
             onInput={(e) => setReportClaim(e.detail.value)}
           />
-        </View>
-      </Sheet>
-
-      <Sheet
-        visible={disputeOpen}
-        title="处理纠纷"
-        subtitle={dispute ? dispute.claim : ''}
-        onClose={() => setDisputeOpen(false)}
-        footer={
-          <View className="sheet-actions">
-            <View className="btn grow" onClick={() => setDisputeOpen(false)}>
-              取消
-            </View>
-            <View className="btn btn--primary grow" onClick={submitArbitration}>
-              提交判责
+          <View
+            className={`photo-upload ${reportPhoto ? 'photo-upload--on' : ''}`}
+            onClick={() => setReportPhoto((v) => !v)}
+          >
+            <View className="photo-upload__box">{reportPhoto ? '✓' : '+'}</View>
+            <View className="grow">
+              <Text className="photo-upload__title">
+                {reportPhoto ? '已上传 1 张现场照片（演示占位）' : '上传现场照片'}
+              </Text>
+              <Text className="photo-upload__sub">{CANCELLATION_EVIDENCE[order.stage].hint}</Text>
             </View>
           </View>
-        }
-      >
-        <View className="field" style={{ marginBottom: '14px' }}>
-          <Text className="field__label">判责结果</Text>
-          <View className="wrap-row">
-            {DISPUTE_FAULTS.map((f) => (
-              <View
-                key={f.key}
-                className={`chip ${fault === f.key ? 'chip--active' : ''}`}
-                onClick={() => setFault(f.key)}
-              >
-                {f.label}
-              </View>
-            ))}
-          </View>
-        </View>
-        <View className="field" style={{ marginBottom: '14px' }}>
-          <Text className="field__label">信用扣分</Text>
-          <View className="wrap-row">
-            {[0, 4, 8, 12, 20].map((v) => (
-              <View
-                key={v}
-                className={`chip ${creditDelta === v ? 'chip--active' : ''}`}
-                onClick={() => setCreditDelta(v)}
-              >
-                {v === 0 ? '不扣分' : `-${v} 分`}
-              </View>
-            ))}
-          </View>
-        </View>
-        <View className="field" style={{ marginBottom: '14px' }}>
-          <Text className="field__label">赔付金额（元）</Text>
-          <View className="wrap-row">
-            {['0', '5', '10', '20', '45'].map((v) => (
-              <View
-                key={v}
-                className={`chip ${compensation === v ? 'chip--active' : ''}`}
-                onClick={() => setCompensation(v)}
-              >
-                {v === '0' ? '不赔付' : `¥${v}`}
-              </View>
-            ))}
-          </View>
-        </View>
-        <View className="field">
-          <Text className="field__label">判责说明</Text>
-          <Textarea
-            className="textarea"
-            placeholder="写清依据，例如：送达照片无法证明交接位置"
-            value={resolution}
-            onInput={(e) => setResolution(e.detail.value)}
-          />
+          <Text className={`cancel-check ${reportCheck.ok ? 'cancel-check--ok' : ''}`}>
+            {reportCheck.ok ? '证据要求已满足' : reportCheck.message}
+          </Text>
         </View>
       </Sheet>
 

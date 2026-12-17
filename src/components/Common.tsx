@@ -1,10 +1,28 @@
 import { Text, View } from '@tarojs/components'
-import type { Order, ProblemEntry, Severity } from '../types'
-import { ABNORMAL_META, ORDER_TYPE_MAP, SEVERITY_META, STATUS_META } from '../constants'
+import type { ReactNode } from 'react'
+import type { ErrandOrder, ErrandType, OrderStage } from '../services/types'
+import { ERRAND_TYPE_META, STAGE_LABEL } from '../services/constants'
 import './Common.scss'
 
-export function TypeBadge({ order, size = 'md' }: { order: Order; size?: 'md' | 'sm' }) {
-  const meta = ORDER_TYPE_MAP[order.type]
+const TYPE_META: Record<ErrandType, { glyph: string; tint: string }> = {
+  takeout: { glyph: '取', tint: '#2B5CE6' },
+  purchase: { glyph: '买', tint: '#0E8F6B' },
+  deliver: { glyph: '送', tint: '#B06A0C' }
+}
+
+const STAGE_TONE: Record<OrderStage, { color: string; bg: string }> = {
+  OPEN: { color: '#1B54C8', bg: '#E9F1FF' },
+  ACCEPTED: { color: '#2B5CE6', bg: 'rgba(43,92,230,0.12)' },
+  PICKED: { color: '#0E7C86', bg: '#E4F6F8' },
+  DELIVERING: { color: '#A8680A', bg: '#FFF4E0' },
+  DELIVERED: { color: '#B26A00', bg: '#FFF1DC' },
+  CONFIRMING: { color: '#C05621', bg: '#FFEFE2' },
+  DONE: { color: '#0E8F6B', bg: 'rgba(14,143,107,0.12)' },
+  CANCELLED: { color: '#6B7789', bg: '#EFF1F5' }
+}
+
+export function TypeBadge({ order, size = 'md' }: { order: ErrandOrder; size?: 'md' | 'sm' }) {
+  const meta = TYPE_META[order.type]
   return (
     <View
       className={`type-badge type-badge--${size}`}
@@ -15,66 +33,66 @@ export function TypeBadge({ order, size = 'md' }: { order: Order; size?: 'md' | 
   )
 }
 
-export function StatusPill({ order }: { order: Order }) {
-  const meta = STATUS_META[order.status]
-  const abnormal = order.abnormalKind ? ABNORMAL_META[order.abnormalKind] : null
-  const label = order.status === 'ABNORMAL' && abnormal ? `异常 · ${abnormal.label}` : meta.label
+export function StatusPill({ order }: { order: ErrandOrder }) {
+  const tone = STAGE_TONE[order.stage]
+  const label =
+    order.anomaly && order.anomaly.pending && order.stage !== 'CANCELLED'
+      ? `${STAGE_LABEL[order.stage]} · 争议中`
+      : STAGE_LABEL[order.stage]
   return (
-    <View className="pill" style={{ color: meta.color, backgroundColor: meta.bg }}>
+    <View className="pill" style={{ color: tone.color, backgroundColor: tone.bg }}>
       {label}
     </View>
   )
 }
 
-export function SeverityTag({ severity }: { severity: Severity }) {
-  const meta = SEVERITY_META[severity]
-  return (
-    <View className="pill" style={{ color: meta.color, backgroundColor: meta.bg }}>
-      {meta.label}
-    </View>
-  )
-}
-
-export function ProblemRow({
-  problem,
-  onRemove
-}: {
-  problem: ProblemEntry
-  onRemove?: () => void
-}) {
-  const meta = SEVERITY_META[problem.severity]
-  return (
-    <View className="problem-row">
-      <View className="problem-row__head">
-        <View className="row gap-6 grow">
-          <View className="problem-row__dot" style={{ backgroundColor: meta.color }} />
-          <Text className="problem-row__scene">{problem.scene}</Text>
-          <View className="pill" style={{ color: meta.color, backgroundColor: meta.bg }}>
-            {meta.label}
-          </View>
-        </View>
-        <Text className="tiny muted">{problem.role}</Text>
-      </View>
-      <Text className="problem-row__text">{problem.text}</Text>
-      <View className="between problem-row__foot">
-        <Text className="tiny muted">
-          {problem.orderNo ? `订单 ${problem.orderNo}` : '无关联订单'}
-        </Text>
-        {onRemove ? (
-          <Text className="tiny problem-row__remove" onClick={onRemove}>
-            删除
-          </Text>
-        ) : null}
-      </View>
-    </View>
-  )
-}
-
-export function Empty({ text }: { text: string }) {
+export function Empty({ text, hint }: { text: string; hint?: string }) {
   return (
     <View className="empty">
       <View className="empty__mark" />
-      <Text>{text}</Text>
+      <Text className="empty__text">{text}</Text>
+      {hint ? <Text className="empty__hint">{hint}</Text> : null}
     </View>
   )
+}
+
+export function SectionHeader({
+  title,
+  count,
+  extra
+}: {
+  title: string
+  count?: number
+  extra?: ReactNode
+}) {
+  return (
+    <View className="section-head">
+      <View className="row gap-6 grow">
+        <Text className="section-head__title">{title}</Text>
+        {count !== undefined ? <View className="section-head__count">{count}</View> : null}
+      </View>
+      {extra}
+    </View>
+  )
+}
+
+export function Stat({
+  value,
+  label,
+  tone = 'default'
+}: {
+  value: string | number
+  label: string
+  tone?: 'default' | 'warn' | 'danger' | 'ok'
+}) {
+  return (
+    <View className="stat-box">
+      <Text className={`stat-box__value stat-box__value--${tone}`}>{value}</Text>
+      <Text className="stat-box__label">{label}</Text>
+    </View>
+  )
+}
+
+export function TypeLabel({ type }: { type: ErrandType }) {
+  return <Text className="type-label">{ERRAND_TYPE_META[type].label}</Text>
 }

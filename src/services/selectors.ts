@@ -1,0 +1,162 @@
+/**
+ * 列表分区选择器（R-02 / R-03）：发单方订单列表与跑腿员任务列表共用同一套状态归属函数。
+ * 只做数据层，不含任何 UI。
+ */
+import type { ErrandOrder, OrderStage } from './types'
+import { POSTER_ACTIVE_PRIORITY, STAGE_META } from './constants'
+
+export type ListSection = 'active' | 'completed'
+
+export const ACTIVE_STAGES: OrderStage[] = [
+  'OPEN',
+  'ACCEPTED',
+  'PICKED',
+  'DELIVERING',
+  'DELIVERED',
+  'CONFIRMING'
+]
+
+export const COMPLETED_STAGES: OrderStage[] = ['DONE', 'CANCELLED']
+
+/** 唯一状态归属函数：两端禁止各写一套 */
+export const sectionOfStage = (stage: OrderStage): ListSection => STAGE_META[stage].section
+
+export const listSectionOf = (order: Pick<ErrandOrder, 'stage'>): ListSection =>
+  sectionOfStage(order.stage)
+
+export const isOverdue = (order: Pick<ErrandOrder, 'stage' | 'promisedDeliverAt'>, now: number) =>
+  listSectionOf(order) === 'active' && now > order.promisedDeliverAt
+
+export const remainingMinutes = (
+  order: Pick<ErrandOrder, 'promisedDeliverAt'>,
+  now: number
+) => Math.round((order.promisedDeliverAt - now) / 60000)
+
+const sortActiveForPoster = (a: ErrandOrder, b: ErrandOrder) => {
+  const pa = POSTER_ACTIVE_PRIORITY[a.stage]
+  const pb = POSTER_ACTIVE_PRIORITY[b.stage]
+  if (pa !== pb) return pa - pb
+  if (a.promisedDeliverAt !== b.promisedDeliverAt) return a.promisedDeliverAt - b.promisedDeliverAt
+  return a.createdAt - b.createdAt
+}
+
+const sortActiveForRunner = (a: ErrandOrder, b: ErrandOrder, now: number) => {
+  const oa = isOverdue(a, now) ? 0 : 1
+  const ob = isOverdue(b, now) ? 0 : 1
+  if (oa !== ob) return oa - ob
+  if (oa === 0) return b.promisedDeliverAt - a.promisedDeliverAt
+  if (a.promisedDeliverAt !== b.promisedDeliverAt) return a.promisedDeliverAt - b.promisedDeliverAt
+  return a.createdAt - b.createdAt
+}
+
+const sortCompleted = (a: ErrandOrder, b: ErrandOrder) =>
+  (b.completedAt || b.cancelledAt || 0) - (a.completedAt || a.cancelledAt || 0)
+
+export interface SectionOptions {
+  view: 'poster' | 'runner'
+  now: number
+  /** 已完成分区是否已展开 */
+  expanded?: boolean
+  /** 展开前展示条数，默认 3 */
+  collapseThreshold?: number
+}
+
+export interface SectionCounts {
+  active: number
+  completed: number
+  /** 已完成中的真实完成单数（不含已取消） */
+  done: number
+  cancelled: number
+  pendingRating: number
+  overdue: number
+  income: number
+}
+
+export interface OrderSections {
+  active: ErrandOrder[]
+  completed: ErrandOrder[]
+  counts: SectionCounts
+  completedCollapsed: boolean
+  showCompletedPlaceholder: boolean
+  visibleCompleted: ErrandOrder[]
+}
+
+const pendingRatingOf = (order: ErrandOrder, view: 'poster' | 'runner') => {
+  if (order.stage !== 'DONE') return false
+  return view === 'poster' ? !order.ratingByPoster : !order.ratingByRunner
+}
+
+const incomeOf = (orders: ErrandOrder[]) =>
+  orders
+    .filter((o) => o.stage === 'DONE')
+    .reduce((sum, o) => sum + (o.bounty || 0), 0)
+
+/**
+ * 计算两个分区及页头统计。
+ * 发单方与跑腿员传入的 orders 已按身份过滤，分区与排序口径完全一致。
+ */
+export const buildOrderSections = (
+  orders: ErrandOrder[],
+  opts: SectionOptions
+): OrderSections => {
+  const threshold = opts.collapseThreshold === undefined ? 3 : opts.collapseThreshold
+  const active = orders
+    .filter((o) => listSectionOf(o) === 'active')
+    .sort((a, b) =>
+      opts.view === 'runner' ? sortActiveForRunner(a, b, opts.now) : sortActiveForPoster(a, b)
+    )
+  const completed = orders.filter((o) => listSectionOf(o) === 'completed').sort(sortCompleted)
+
+  const counts: SectionCounts = {
+    active: active.length,
+    completed: completed.length,
+    done: completed.filter((o) => o.stage === 'DONE').length,
+    cancelled: completed.filter((o) => o.stage === 'CANCELLED').length,
+    pendingRating: completed.filter((o) => pendingRatingOf(o, opts.view)).length,
+    overdue: active.filter((o) => isOverdue(o, opts.now)).length,
+    income: incomeOf(opts.view === 'runner' ? orders : [])
+  }
+
+  const completedCollapsed = completed.length > threshold && !opts.expanded
+  return {
+    active,
+    completed,
+    counts,
+    completedCollapsed,
+    showCompletedPlaceholder: completed.length === 0,
+    visibleCompleted: completedCollapsed ? completed.slice(0, threshold) : completed
+  }
+}
+
+/** 页头文案，必须与分区数量一致 */
+export const summaryText = (counts: SectionCounts, view: 'poster' | 'runner') =>
+  view === 'runner'
+    ? `进行中 ${counts.active} 单 · 已完成 ${counts.done} 单 · 收入 ¥${counts.income}`
+    : `进行中 ${counts.active} 单 · 待评价 ${counts.pendingRating} 单 · 已完成 ${counts.done} 单`
+
+/** 发单方视角：全部订单；跑腿员视角：与自己相关的订单 */
+export const ordersOfPoster = (orders: ErrandOrder[], posterId: string) =>
+  orders.filter((o) => o.posterId === posterId)
+
+export const ordersOfRunner = (orders: ErrandOrder[], runnerId: string) =>
+  orders.filter((o) => o.runnerId === runnerId)
+
+/** 抢单大厅：仍停留在 OPEN 且未超时的订单 */
+export const openOrders = (orders: ErrandOrder[]) => orders.filter((o) => o.stage === 'OPEN')
+
+export const canAcceptCard = (order: ErrandOrder, runnerScore: number, now: number) =>
+  order.stage === 'OPEN' &&
+  now <= order.promisedDeliverAt &&
+  (order.creditRequirement === 0 || runnerScore >= order.creditRequirement)
+
+/** 订单卡片上需要外显的辅助标记 */
+export const orderFlags = (order: ErrandOrder, now: number) => ({
+  overdue: isOverdue(order, now),
+  awaitingConfirm: order.stage === 'CONFIRMING',
+  autoConfirmDeadline:
+    order.stage === 'CONFIRMING' && order.deliveredAt !== undefined
+      ? order.deliveredAt + 24 * 3600000
+      : undefined,
+  cancelled: order.stage === 'CANCELLED',
+  disputed: !!order.anomaly && order.anomaly.pending
+})

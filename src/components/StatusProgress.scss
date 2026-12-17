@@ -1,90 +1,88 @@
 .steps {
-  position: relative;
-  padding: 6px 0 2px;
+  padding: 4px 0 2px;
 }
 
 .steps__track {
-  position: absolute;
-  left: 7.14%;
-  right: 7.14%;
-  top: 11px;
-  height: 3px;
-  border-radius: 2px;
-  overflow: hidden;
+  position: relative;
+  height: 4px;
+  margin: 0 8px;
 }
 
 .steps__base {
   position: absolute;
   left: 0;
+  right: 0;
   top: 0;
-  width: 100%;
-  height: 100%;
-  background-color: #e6ebf3;
+  height: 4px;
+  border-radius: 2px;
+  background-color: #e8edf5;
 }
 
 .steps__fill {
   position: absolute;
   left: 0;
   top: 0;
-  height: 100%;
+  height: 4px;
   border-radius: 2px;
   background-image: linear-gradient(90deg, #2b5ce6, #6f8ff0);
-  transition: width 0.4s ease;
+  transition: width 0.3s ease;
 }
 
-.steps__fill--danger {
-  background-image: linear-gradient(90deg, #d22c42, #ef7a8c);
+.steps--cancelled .steps__fill {
+  background-image: linear-gradient(90deg, #9aa5b6, #c0c8d4);
 }
 
 .steps__cols {
   display: flex;
-  position: relative;
-  z-index: 2;
+  justify-content: space-between;
+  margin-top: -7px;
 }
 
 .step {
-  flex: 1;
+  width: 42px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
 }
 
 .step__dot {
-  width: 11px;
-  height: 11px;
-  border-radius: 6px;
-  background-color: #e6ebf3;
-  border: 2px solid #ffffff;
-  box-shadow: 0 0 0 1px #e6ebf3;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: #ffffff;
+  border: 2px solid #d5dce8;
 }
 
 .step__dot--done {
   background-color: #2b5ce6;
-  box-shadow: 0 0 0 1px #2b5ce6;
-}
-
-.step__dot--danger {
-  background-color: #d22c42;
-  box-shadow: 0 0 0 1px #d22c42;
+  border-color: #2b5ce6;
 }
 
 .step__dot--current {
-  box-shadow: 0 0 0 1px #2b5ce6, 0 0 0 5px rgba(43, 92, 230, 0.14);
+  box-shadow: 0 0 0 4px rgba(43, 92, 230, 0.16);
+}
+
+.steps--cancelled .step__dot--done {
+  background-color: #9aa5b6;
+  border-color: #9aa5b6;
 }
 
 .step__label {
-  font-size: 10px;
-  color: #46536b;
-  line-height: 1.2;
+  font-size: 9.5px;
+  color: #a3adbd;
   white-space: nowrap;
 }
 
 .step__label--done {
-  color: #2b5ce6;
+  color: #46536b;
   font-weight: 600;
 }
 
-.step__label--todo {
-  color: #aab4c4;
+.steps__cancelled {
+  display: block;
+  margin-top: 10px;
+  font-size: 11px;
+  color: #8a97ac;
+  text-align: center;
 }

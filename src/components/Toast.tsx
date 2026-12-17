@@ -1,13 +1,13 @@
 import { Text, View } from '@tarojs/components'
-import { useStore } from '../store'
+import { useUiToast } from './ui'
 import './Toast.scss'
 
 export default function Toast() {
-  const state = useStore()
-  if (!state.toast) return null
+  const item = useUiToast()
+  if (!item) return null
   return (
-    <View className={`toast toast--${state.toast.tone}`}>
-      <Text>{state.toast.text}</Text>
+    <View className={`toast toast--${item.tone}`}>
+      <Text>{item.text}</Text>
     </View>
   )
 }
