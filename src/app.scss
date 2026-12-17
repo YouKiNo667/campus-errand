@@ -1,0 +1,413 @@
+page,
+body,
+#app {
+  --ink: #16212f;
+  --ink-2: #46536b;
+  --ink-3: #8a97ac;
+  --brand: #2b5ce6;
+  --brand-deep: #17306b;
+  --gold: #c9821e;
+  --danger: #d22c42;
+  --ok: #0e8f6b;
+  --bg: #f2f4f8;
+  --card: #ffffff;
+  --line: rgba(22, 33, 47, 0.08);
+  --radius: 16px;
+  --shadow: 0 10px 26px rgba(17, 34, 64, 0.07);
+}
+
+page {
+  background-color: #f2f4f8;
+  color: #16212f;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei',
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+view,
+text,
+scroll-view,
+input,
+textarea,
+button {
+  box-sizing: border-box;
+}
+
+.page {
+  min-height: 100vh;
+  background-color: #f2f4f8;
+}
+
+.card {
+  background-color: #ffffff;
+  border-radius: 16px;
+  box-shadow: 0 10px 26px rgba(17, 34, 64, 0.07);
+  padding: 16px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+}
+
+.between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.gap-6 {
+  gap: 6px;
+}
+
+.gap-8 {
+  gap: 8px;
+}
+
+.gap-10 {
+  gap: 10px;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.muted {
+  color: #8a97ac;
+}
+
+.small {
+  font-size: 12px;
+}
+
+.tiny {
+  font-size: 11px;
+}
+
+.strong {
+  font-weight: 600;
+}
+
+.ellipsis {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 11px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.divider {
+  height: 1px;
+  background-color: rgba(22, 33, 47, 0.08);
+  margin: 12px 0;
+}
+
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  border: none;
+  background-color: #eef1f7;
+  color: #16212f;
+}
+
+.btn:active {
+  opacity: 0.88;
+}
+
+.btn--primary {
+  background-color: #2b5ce6;
+  color: #ffffff;
+  box-shadow: 0 8px 18px rgba(43, 92, 230, 0.28);
+}
+
+.btn--danger {
+  background-color: #fdecef;
+  color: #d22c42;
+}
+
+.btn--ghost {
+  background-color: #ffffff;
+  color: #2b5ce6;
+  border: 1px solid rgba(43, 92, 230, 0.32);
+}
+
+.btn--sm {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  box-shadow: none;
+}
+
+.btn--block {
+  width: 100%;
+}
+
+.btn--disabled {
+  background-color: #e6eaf1;
+  color: #a3adbd;
+  box-shadow: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  font-size: 12px;
+  color: #46536b;
+  background-color: #f1f4f9;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.chip--active {
+  color: #2b5ce6;
+  background-color: rgba(43, 92, 230, 0.1);
+  border-color: rgba(43, 92, 230, 0.35);
+  font-weight: 600;
+}
+
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #16212f;
+  letter-spacing: 0.2px;
+}
+
+.section-title::before {
+  content: '';
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background-color: #2b5ce6;
+}
+
+.sheet-mask {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(10, 18, 32, 0.45);
+  z-index: 900;
+}
+
+.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 901;
+  max-height: 82vh;
+  background-color: #ffffff;
+  border-radius: 20px 20px 0 0;
+  padding: 6px 16px calc(16px + env(safe-area-inset-bottom));
+  box-shadow: 0 -12px 40px rgba(10, 18, 32, 0.18);
+}
+
+.sheet__handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background-color: #e2e8f1;
+  margin: 8px auto 10px;
+}
+
+.sheet__title {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field__label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #16212f;
+}
+
+.input {
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background-color: #f5f7fb;
+  font-size: 14px;
+  color: #16212f;
+}
+
+.textarea {
+  width: 100%;
+  height: 84px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: #f5f7fb;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #16212f;
+  overflow: hidden;
+}
+
+/* H5 端 Taro 的 Textarea 内部是原生 textarea（.taro-textarea），需要拉平高度并去掉拖拽手柄 */
+.textarea .taro-textarea {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  resize: none;
+  background-color: transparent;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+  font-family: inherit;
+}
+
+.avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  background-image: linear-gradient(140deg, #2b5ce6, #6f8ff0);
+}
+
+.avatar--1 {
+  background-image: linear-gradient(140deg, #0e8f6b, #57c9a6);
+}
+
+.avatar--2 {
+  background-image: linear-gradient(140deg, #b06a0c, #e8a94a);
+}
+
+.avatar--3 {
+  background-image: linear-gradient(140deg, #6b4de0, #a68bf5);
+}
+
+.empty {
+  padding: 44px 16px;
+  text-align: center;
+  color: #8a97ac;
+  font-size: 13px;
+}
+
+.fixed-frame {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 430px;
+}
+
+.tap {
+  transition: opacity 0.15s ease;
+}
+
+.tap:active {
+  opacity: 0.7;
+}
+
+.mini-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  line-height: 1;
+  color: #6b7789;
+  background-color: #f2f4f9;
+}
+
+.mini-tag--danger {
+  color: #d22c42;
+  background-color: #fdecee;
+}
+
+.mini-tag--warn {
+  color: #a8680a;
+  background-color: #fff4e0;
+}
+
+.chip--mini {
+  height: 26px;
+  font-size: 10px;
+  padding: 0 9px;
+  border-radius: 13px;
+}
+
+.wrap-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sheet-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.redline {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background-color: #fff8f0;
+  border-left: 3px solid #e8a33d;
+}
+
+.redline__title {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #7a4a00;
+}
+
+.redline__detail {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: #8d6d43;
+}

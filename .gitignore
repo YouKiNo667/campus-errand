@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.swc/
+.trae/
+.DS_Store
+*.log
+.temp/

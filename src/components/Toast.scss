@@ -1,0 +1,36 @@
+.toast {
+  position: fixed;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  z-index: 1200;
+  max-width: 74%;
+  padding: 11px 16px;
+  border-radius: 12px;
+  background-color: rgba(16, 30, 51, 0.92);
+  color: #ffffff;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  box-shadow: 0 10px 28px rgba(10, 18, 32, 0.24);
+  animation: toast-in 0.18s ease-out;
+}
+
+.toast--success {
+  background-color: rgba(11, 122, 92, 0.95);
+}
+
+.toast--danger {
+  background-color: rgba(198, 38, 58, 0.95);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -46%) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}

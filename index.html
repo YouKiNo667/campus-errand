@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<title>校园跑腿 · 演示原型</title>
+<style>
+  :root{
+    --green:#07c160;
+    --green-dark:#05a352;
+    --ink:#0f172a;
+    --muted:#7a8699;
+    --line:#edf0f3;
+    --bg:#f4f6f8;
+    --card:#ffffff;
+    --orange:#ff8a1e;
+    --radius:16px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    margin:0;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    color:var(--ink);
+    background:radial-gradient(1200px 600px at 20% 0%,#e8f7ee 0%,transparent 60%),
+               radial-gradient(900px 500px at 100% 100%,#e9effc 0%,transparent 55%),
+               #eef1f4;
+    display:flex;align-items:center;justify-content:center;
+    min-height:100vh;
+  }
+  .phone{
+    position:relative;width:390px;height:844px;
+    background:var(--bg);
+    border-radius:42px;overflow:hidden;
+    display:flex;flex-direction:column;
+    box-shadow:0 0 0 11px #11161d, 0 0 0 12px #2c333d, 0 34px 80px rgba(15,23,42,.32);
+  }
+  @media (max-width:520px){
+    body{display:block;background:var(--bg)}
+    .phone{width:100%;height:100dvh;border-radius:0;box-shadow:none}
+  }
+
+  /* 状态栏 */
+  .statusbar{
+    height:44px;flex:none;display:flex;align-items:center;justify-content:space-between;
+    padding:0 24px;font-size:12.5px;font-weight:600;letter-spacing:.2px;
+    background:#fff;
+  }
+  .statusbar .right{display:flex;align-items:center;gap:5px}
+  .bar{width:16px;height:9px;border:1.2px solid var(--ink);border-radius:2px;position:relative;opacity:.85}
+  .bar::after{content:"";position:absolute;inset:1.5px;background:var(--ink);border-radius:1px;width:60%;left:1.5px}
+
+  /* 顶部栏 */
+  .appbar{
+    flex:none;background:#fff;padding:4px 16px 12px;
+    display:flex;align-items:center;gap:10px;
+    border-bottom:1px solid var(--line);
+  }
+  .seg{display:flex;flex:1;background:#f1f3f5;border-radius:11px;padding:3px;gap:2px}
+  .seg button{
+    flex:1;height:32px;border:0;background:transparent;border-radius:8px;
+    font-size:13px;font-weight:600;color:var(--muted);font-family:inherit;cursor:pointer;
+    transition:.18s;
+  }
+  .seg button.on{background:#fff;color:var(--green);box-shadow:0 1px 4px rgba(15,23,42,.12)}
+  .credit-chip{
+    display:flex;align-items:center;gap:4px;height:30px;padding:0 10px;border-radius:15px;
+    background:linear-gradient(135deg,#eafaf1,#f2fbf6);border:1px solid #d5f0e1;
+    font-size:12px;font-weight:700;color:var(--green-dark);white-space:nowrap;
+  }
+  .credit-chip b{font-size:14px}
+
+  /* 主区域 */
+  main{flex:1;overflow-y:auto;overflow-x:hidden;padding:14px 16px 104px;scroll-behavior:smooth}
+  main::-webkit-scrollbar{width:0}
+
+  .page-title{font-size:19px;font-weight:800;letter-spacing:.2px;margin:2px 0 4px}
+  .page-sub{font-size:12px;color:var(--muted);margin:0 0 14px;line-height:1.5}
+
+  .card{
+    background:var(--card);border-radius:var(--radius);padding:16px;
+    box-shadow:0 2px 10px rgba(15,23,42,.045);border:1px solid rgba(15,23,42,.035);
+    margin-bottom:12px;
+  }
+  .card.tight{padding:14px}
+
+  .field{margin-bottom:16px}
+  .field:last-child{margin-bottom:0}
+  .label{font-size:12.5px;font-weight:700;color:#48546b;margin-bottom:8px;display:flex;align-items:center;gap:6px}
+  .label .req{color:#f04438;font-weight:700}
+  .input,textarea.input{
+    width:100%;border:1px solid #e6eaef;background:#fafbfc;border-radius:11px;
+    padding:11px 12px;font-size:13.5px;font-family:inherit;color:var(--ink);outline:none;
+    transition:.16s;resize:none;
+  }
+  .input::placeholder{color:#aab3c0}
+  .input:focus{border-color:var(--green);background:#fff;box-shadow:0 0 0 3px rgba(7,193,96,.12)}
+  textarea.input{line-height:1.55;min-height:66px}
+
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{
+    display:inline-flex;align-items:center;gap:5px;
+    border:1px solid #e6eaef;background:#fff;color:#5b6779;border-radius:9px;
+    padding:7px 11px;font-size:12px;font-family:inherit;cursor:pointer;transition:.16s;
+  }
+  .chip svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  .chip:active{transform:scale(.97)}
+  .chip.on{border-color:var(--green);background:#eefcf4;color:var(--green-dark);font-weight:700}
+  .chip.sm{padding:5px 9px;font-size:11.5px;border-radius:8px}
+
+  .row{display:flex;align-items:center;gap:10px}
+  .between{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .grow{flex:1;min-width:0}
+  .muted{color:var(--muted)}
+  .small{font-size:11.5px}
+  .tiny{font-size:10.5px}
+  .ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  .stepper{display:flex;align-items:center;gap:2px;border:1px solid #e6eaef;border-radius:11px;overflow:hidden;background:#fafbfc}
+  .stepper button{
+    width:36px;height:38px;border:0;background:#fff;font-size:17px;color:#48546b;cursor:pointer;font-family:inherit;
+  }
+  .stepper button:active{background:#eef2f6}
+  .stepper .val{flex:1;text-align:center;font-size:18px;font-weight:800;color:var(--orange)}
+  .stepper .val span{font-size:12px;font-weight:600;color:var(--muted);margin-right:1px}
+
+  .btn{
+    width:100%;border:0;border-radius:12px;height:46px;font-size:14.5px;font-weight:700;
+    font-family:inherit;cursor:pointer;transition:.16s;
+  }
+  .btn:active{transform:scale(.985)}
+  .btn-primary{background:var(--green);color:#fff;box-shadow:0 6px 16px rgba(7,193,96,.26)}
+  .btn-primary:disabled{background:#c9d2dc;box-shadow:none;cursor:not-allowed}
+  .btn-ghost{background:#f4f6f8;color:#48546b}
+  .btn-sm{height:34px;border-radius:9px;font-size:12.5px;font-weight:700;padding:0 14px;width:auto}
+  .btn-line{background:#fff;color:var(--green-dark);border:1px solid #bfe9d3}
+  .btn-dark{background:#111b2b;color:#fff}
+  .btn-text{background:transparent;color:var(--muted);border:0;font-size:12px;font-family:inherit;cursor:pointer;padding:6px;width:auto;height:auto}
+
+  /* 订单卡片 */
+  .order{position:relative;overflow:hidden}
+  .order .accent{position:absolute;left:0;top:0;bottom:0;width:4px;border-radius:4px 0 0 4px}
+  .tagline{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .pill{
+    display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:6px;
+    font-size:11px;font-weight:700;white-space:nowrap;
+  }
+  .type-tag{background:#f2f5f9;color:#5b6779}
+  .money{color:var(--orange);font-weight:800;font-size:17px;letter-spacing:-.2px}
+  .money small{font-size:11px;font-weight:700;margin-right:1px}
+
+  .route{display:flex;gap:9px;margin:11px 0 10px}
+  .route .dots{display:flex;flex-direction:column;align-items:center;padding-top:5px;flex:none}
+  .route .d1,.route .d2{width:8px;height:8px;border-radius:50%}
+  .route .d1{background:var(--green)}
+  .route .d2{background:var(--orange)}
+  .route .ln{width:2px;flex:1;min-height:16px;background:repeating-linear-gradient(#dbe2ea 0 3px,transparent 3px 6px);margin:3px 0}
+  .pill svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .banner svg{width:15px;height:15px;flex:none;margin-top:1px;fill:none;stroke:#1d4ed8;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .empty svg{width:34px;height:34px;margin-bottom:10px;fill:none;stroke:#cbd5e1;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+  .route .addr{font-size:13px;line-height:1.55}
+  .route .addr .n{font-weight:700}
+  .route .addr .s{font-size:11px;color:var(--muted);margin-left:4px}
+
+  .steps{display:grid;grid-template-columns:repeat(4,1fr);position:relative;margin:2px 0 12px}
+  .steps .track{position:absolute;left:12.5%;right:12.5%;top:5px;height:2px;background:#e8edf2;border-radius:2px;overflow:hidden}
+  .steps .track i{display:block;height:100%;background:var(--green);border-radius:2px;transition:width .3s}
+  .steps .step{text-align:center;position:relative;z-index:1}
+  .steps .dot{width:10px;height:10px;border-radius:50%;background:#e2e8f0;margin:1px auto 5px;border:2px solid #fff;box-shadow:0 0 0 1px #e2e8f0}
+  .steps .step.on .dot{background:var(--green);box-shadow:0 0 0 1px var(--green)}
+  .steps .lb{font-size:10px;color:#9aa5b4}
+  .steps .step.on .lb{color:var(--green-dark);font-weight:700}
+
+  .runner{display:flex;align-items:center;gap:8px;background:#fafbfc;border-radius:10px;padding:8px 10px;margin-bottom:10px}
+  .avatar{
+    width:28px;height:28px;border-radius:9px;flex:none;display:grid;place-items:center;
+    font-size:12px;font-weight:800;color:#fff;background:linear-gradient(135deg,#4b9dff,#2f6bff);
+  }
+  .avatar.a2{background:linear-gradient(135deg,#ffb459,#ff8a1e)}
+  .avatar.a3{background:linear-gradient(135deg,#8f7bff,#6d55f5)}
+  .credit-mini{font-size:10.5px;font-weight:700;color:var(--green-dark);background:#eafaf1;padding:2px 6px;border-radius:5px}
+
+  /* 大信用卡 */
+  .credit-hero{
+    position:relative;overflow:hidden;border-radius:20px;padding:18px;color:#fff;
+    background:linear-gradient(135deg,#0eab63,#07c160 55%,#3ddc8b);
+    box-shadow:0 12px 26px rgba(7,193,96,.28);margin-bottom:12px;
+  }
+  .credit-hero::after{content:"";position:absolute;right:-40px;top:-50px;width:150px;height:150px;border-radius:50%;background:rgba(255,255,255,.16)}
+  .credit-hero::before{content:"";position:absolute;right:10px;bottom:-60px;width:110px;height:110px;border-radius:50%;background:rgba(255,255,255,.1)}
+  .credit-hero .num{font-size:42px;font-weight:800;line-height:1;letter-spacing:-1.5px}
+  .credit-hero .num small{font-size:12px;font-weight:600;opacity:.85;margin-left:4px;letter-spacing:0}
+  .credit-hero .lvl{display:inline-block;margin-top:8px;font-size:11.5px;font-weight:700;background:rgba(255,255,255,.22);padding:4px 10px;border-radius:20px}
+
+  .log{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px dashed var(--line);font-size:12.5px}
+  .log:last-child{border-bottom:0}
+  .log .d{color:var(--muted);font-size:11px;margin-top:2px}
+  .plus{color:var(--green-dark);font-weight:800}
+  .minus{color:#e5484d;font-weight:800}
+
+  .stat3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+  .stat3 .s{background:#fafbfc;border-radius:11px;padding:10px 4px}
+  .stat3 .v{font-size:17px;font-weight:800}
+  .stat3 .k{font-size:10.5px;color:var(--muted);margin-top:2px}
+
+  .empty{text-align:center;padding:46px 20px;color:#aab3c0;font-size:12.5px;line-height:1.8}
+  .empty .big{font-size:30px;margin-bottom:8px;opacity:.5}
+
+  /* 底部导航 */
+  .tabbar{
+    position:absolute;left:0;right:0;bottom:0;height:76px;
+    background:rgba(255,255,255,.97);backdrop-filter:blur(12px);
+    border-top:1px solid var(--line);
+    display:flex;align-items:flex-start;padding-top:9px;
+  }
+  .tabbar button{
+    flex:1;border:0;background:transparent;display:flex;flex-direction:column;align-items:center;gap:3px;
+    font-family:inherit;font-size:10.5px;color:#9aa5b4;cursor:pointer;padding:0;
+  }
+  .tabbar button.on{color:var(--green-dark);font-weight:700}
+  .tabbar svg{width:22px;height:22px;stroke-width:1.9}
+
+  /* Toast */
+  .toast{
+    position:absolute;left:50%;bottom:96px;transform:translate(-50%,10px);
+    background:rgba(17,27,43,.92);color:#fff;font-size:12.5px;font-weight:600;
+    padding:10px 16px;border-radius:10px;max-width:300px;text-align:center;line-height:1.5;
+    opacity:0;pointer-events:none;transition:.24s;z-index:50;
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+
+  /* 弹层 */
+  .mask{position:absolute;inset:0;background:rgba(9,16,28,.46);z-index:60;display:flex;align-items:flex-end;animation:fade .2s ease}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  .sheet{
+    width:100%;background:#fff;border-radius:22px 22px 0 0;padding:20px 18px 26px;
+    animation:up .26s cubic-bezier(.3,1.2,.6,1);
+  }
+  @keyframes up{from{transform:translateY(100%)}to{transform:translateY(0)}}
+  .sheet h3{margin:0 0 4px;font-size:16px}
+  .stars{display:flex;gap:8px;margin:14px 0 4px;justify-content:center}
+  .stars button{border:0;background:transparent;font-size:30px;line-height:1;cursor:pointer;color:#e2e8f0;padding:0;transition:.15s}
+  .stars button.on{color:#ffb020;transform:scale(1.06)}
+  .grabber{width:38px;height:4px;border-radius:3px;background:#e4e9ef;margin:-8px auto 14px}
+
+  .lock{background:#fff7ed;border:1px dashed #fed7aa;color:#b45309;border-radius:9px;padding:7px 9px;font-size:11px;font-weight:600;margin-bottom:10px}
+  .hint{font-size:11px;color:#aab3c0;text-align:center;margin:6px 0 0;line-height:1.6}
+  .divider{height:1px;background:var(--line);margin:14px 0}
+  .banner{
+    display:flex;gap:9px;align-items:flex-start;background:#f0f7ff;border:1px solid #dbeafe;
+    border-radius:12px;padding:10px 12px;font-size:11.5px;color:#2c5c9e;line-height:1.55;margin-bottom:12px;
+  }
+  .banner b{color:#1d4ed8}
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="statusbar">
+    <span>9:41</span>
+    <span class="right">
+      <span style="font-size:11px;font-weight:600">演示</span>
+      <span class="bar"></span>
+    </span>
+  </div>
+
+  <div class="appbar">
+    <div class="seg" id="seg"></div>
+    <div class="credit-chip">信用 <b id="creditChip">92</b></div>
+  </div>
+
+  <main id="view"></main>
+
+  <nav class="tabbar" id="tabbar"></nav>
+
+  <div class="toast" id="toast"></div>
+  <div id="modalRoot"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---------------- 工具 ---------------- */
+  var esc = function (s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  };
+  var uid = function (p) { return p + Math.random().toString(36).slice(2, 6).toUpperCase(); };
+
+  var STATUS = {
+    open:       { label: "待接单", color: "#f59e0b" },
+    accepted:   { label: "已接单", color: "#3b82f6" },
+    picked:     { label: "已取件", color: "#8b5cf6" },
+    delivering: { label: "配送中", color: "#0ea5e9" },
+    delivered:  { label: "已送达", color: "#10b981" },
+    done:       { label: "已完成", color: "#64748b" },
+    cancelled:  { label: "已取消", color: "#94a3b8" }
+  };
+  var FLOW = ["accepted", "picked", "delivering", "delivered"];
+  var FLOW_CN = { accepted: "已接单", picked: "已取件", delivering: "配送中", delivered: "已送达" };
+
+  /* ---------------- 状态（全部模拟数据） ---------------- */
+  var S = {
+    role: "poster",          // poster | runner
+    tab: "post",
+    credit: 92,
+    earnings: 9,
+    reviews: 12,
+    logs: [
+      { t: "完成代取快递订单 · 苏晨 给出 5 星好评", d: "+3", time: "今天 10:24" },
+      { t: "按时送达 · 未出现超时", d: "+1", time: "昨天 18:02" },
+      { t: "主动取消已接订单", d: "-3", time: "12-14" }
+    ],
+    orders: [
+      {
+        id: "A1", mine: true, type: "express", pickup: "菜鸟驿站 · 东门", pickupNote: "取件码 3-2-4071",
+        deliver: "紫荆公寓 3 号楼", deliverNote: "302 门口", win: "30 分钟内", reward: 8,
+        note: "两件小件，轻拿轻放，到了打我电话。", status: "delivered",
+        runner: "苏晨", runnerCredit: 96, createdAt: "今天 09:12"
+      },
+      {
+        id: "A2", mine: true, type: "takeout", pickup: "二食堂 · 麻辣香锅档口", pickupNote: "",
+        deliver: "图书馆 B 座 4 层自习区", deliverNote: "靠窗第三排", win: "45 分钟内", reward: 6,
+        note: "不要香菜，谢谢！", status: "delivering",
+        runner: "陈默", runnerCredit: 91, createdAt: "今天 12:03"
+      },
+      {
+        id: "A3", mine: true, type: "express", pickup: "顺丰快递点 · 北门", pickupNote: "",
+        deliver: "博士生公寓 2 栋", deliverNote: "", win: "今天 18:00 前", reward: 12,
+        note: "一个中等纸箱，请勿倒置。", status: "accepted",
+        runner: "林一", runnerCredit: 88, createdAt: "今天 08:40"
+      },
+      {
+        id: "B1", mine: false, runnerMe: false, type: "express", pickup: "菜鸟驿站 · 西门", pickupNote: "取件码 5-1-2208",
+        deliver: "银杏公寓 2 栋", deliverNote: "楼下快递架", win: "30 分钟内", reward: 7,
+        note: "一个小包裹，不急，顺路带一下就行。", status: "open",
+        poster: "林小雨", posterCredit: 94, creditReq: 80, distance: "取件 300m · 全程 1.1km"
+      },
+      {
+        id: "B2", mine: false, runnerMe: false, type: "takeout", pickup: "美团取餐点 · 三食堂", pickupNote: "单号 8823",
+        deliver: "图书馆 B 座", deliverNote: "一楼大厅", win: "45 分钟内", reward: 8,
+        note: "汤单独打包了，注意别洒。", status: "open",
+        poster: "周野", posterCredit: 89, creditReq: 85, distance: "取件 550m · 全程 1.4km"
+      },
+      {
+        id: "B3", mine: false, runnerMe: false, type: "express", pickup: "顺丰快递点 · 北门", pickupNote: "一个大箱子",
+        deliver: "博士生公寓 2 栋", deliverNote: "电梯口", win: "1 小时内", reward: 15,
+        note: "箱子约 8kg，需要小推车或两人协作。", status: "open",
+        poster: "匿名同学", posterCredit: 97, creditReq: 95, distance: "取件 700m · 全程 1.9km"
+      },
+      {
+        id: "B0", mine: false, runnerMe: true, type: "takeout", pickup: "一食堂 · 砂锅档", pickupNote: "",
+        deliver: "实验楼 A 区 502", deliverNote: "交给门口同学", win: "45 分钟内", reward: 9,
+        note: "", status: "done",
+        poster: "何欣", posterCredit: 93, runner: "我", runnerCredit: 92, createdAt: "今天 08:10", distance: ""
+      }
+    ],
+    form: { type: "express", pickup: "", pickupNote: "", deliver: "", deliverNote: "", win: "30 分钟内", reward: 8, note: "" },
+    review: null,
+    toastTimer: null
+  };
+
+  /* ---------------- 小工具 ---------------- */
+  function myCredit() { return S.credit; }
+  function levelOf(n) { return n >= 95 ? "极好 · 校园金牌跑腿" : n >= 90 ? "极好 · 可信用户" : n >= 80 ? "良好 · 信用正常" : "一般 · 需积累"; }
+  function toast(msg) {
+    var el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(S.toastTimer);
+    S.toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2100);
+  }
+  function log(text, delta) {
+    S.logs.unshift({ t: text, d: (delta > 0 ? "+" : "") + delta, time: "刚刚" });
+    S.logs = S.logs.slice(0, 8);
+  }
+  function orderById(id) {
+    for (var i = 0; i < S.orders.length; i++) if (S.orders[i].id === id) return S.orders[i];
+    return null;
+  }
+  var MINI = {
+    parcel: '<svg viewBox="0 0 24 24"><path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5v-7Z"/><path d="M4 8.5 12 13l8-4.5M12 13v7"/></svg>',
+    meal: '<svg viewBox="0 0 24 24"><path d="M4 11h16"/><path d="M6 11a6 6 0 0 1 12 0"/><path d="M4 19h16"/><path d="M9 16v3M15 16v3"/></svg>',
+    mailbox: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 8l9 6 9-6"/></svg>',
+    courier: '<svg viewBox="0 0 24 24"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M9 17h6M3 17V9h8l3 5h4V9"/></svg>',
+    shield: '<svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>',
+    lock: '<svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>',
+    flask: '<svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/><path d="M7 15h10"/></svg>'
+  };
+
+  function typeMeta(t) {
+    return t === "takeout" ? { name: "代买外卖", icon: MINI.meal } : { name: "代取快递", icon: MINI.parcel };
+  }
+
+  /* ---------------- 组件 ---------------- */
+  function stepsHtml(status) {
+    var idx = FLOW.indexOf(status);
+    var pct = idx <= 0 ? 0 : (idx / (FLOW.length - 1)) * 100;
+    return '<div class="steps">' +
+      '<div class="track"><i style="width:' + pct + '%"></i></div>' +
+      FLOW.map(function (s, i) {
+        return '<div class="step ' + (i <= idx ? "on" : "") + '">' +
+          '<div class="dot"></div><div class="lb">' + FLOW_CN[s] + "</div></div>";
+      }).join("") +
+      "</div>";
+  }
+
+  function routeHtml(o) {
+    return '<div class="route">' +
+      '<div class="dots"><span class="d1"></span><span class="ln"></span><span class="d2"></span></div>' +
+      '<div class="grow">' +
+        '<div class="addr"><span class="n">' + esc(o.pickup) + '</span>' + (o.pickupNote ? '<span class="s">' + esc(o.pickupNote) + "</span>" : "") + "</div>" +
+        '<div style="height:9px"></div>' +
+        '<div class="addr"><span class="n">' + esc(o.deliver) + '</span>' + (o.deliverNote ? '<span class="s">' + esc(o.deliverNote) + "</span>" : "") + "</div>" +
+      "</div></div>";
+  }
+
+  function statusPill(status) {
+    var m = STATUS[status] || STATUS.open;
+    return '<span class="pill" style="background:' + m.color + '18;color:' + m.color + '">' + m.label + "</span>";
+  }
+
+  function avatar(name, cls) {
+    var ch = (name || "?").slice(0, 1);
+    return '<div class="avatar ' + (cls || "") + '">' + esc(ch) + "</div>";
+  }
+
+  function starRow(n) {
+    var s = "";
+    for (var i = 0; i < 5; i++) s += '<span style="color:' + (i < n ? "#ffb020" : "#e2e8f0") + '">★</span>';
+    return s;
+  }
+
+  /* ---------------- 发单方：发布 ---------------- */
+  function quickPick(field, list, current) {
+    return '<div class="chips" style="margin-top:8px">' + list.map(function (v) {
+      return '<button class="chip sm" data-action="setfield" data-field="' + field + '" data-value="' + esc(v) + '">' + esc(v) + "</button>";
+    }).join("") + "</div>";
+  }
+
+  function viewPost() {
+    var f = S.form;
+    var typeChips = ["express", "takeout"].map(function (t) {
+      var m = typeMeta(t);
+      return '<button class="chip ' + (f.type === t ? "on" : "") + '" data-action="settype" data-value="' + t + '">' + m.icon + " " + m.name + "</button>";
+    }).join("");
+    var winChips = ["30 分钟内", "45 分钟内", "1 小时内", "今天 18:00 前"].map(function (v) {
+      return '<button class="chip ' + (f.win === v ? "on" : "") + '" data-action="setfield" data-field="win" data-value="' + esc(v) + '">' + esc(v) + "</button>";
+    }).join("");
+
+    return '<div class="page-title">发布跑腿需求</div>' +
+      '<p class="page-sub">填好取送信息和悬赏价，附近的跑腿员就能接单。悬赏越高，接单越快。</p>' +
+      '<div class="card">' +
+        '<div class="field"><div class="label">需求类型</div><div class="chips">' + typeChips + "</div></div>" +
+        '<div class="field"><div class="label">取件地点 <span class="req">*</span></div>' +
+          '<input class="input" data-field="pickup" placeholder="例如：菜鸟驿站 · 东门" value="' + esc(f.pickup) + '" />' +
+          quickPick("pickup", ["菜鸟驿站 · 东门", "顺丰快递点 · 北门", "三食堂 · 美团取餐点"], f.pickup) +
+          '<div style="height:8px"></div>' +
+          '<input class="input" data-field="pickupNote" placeholder="取件码 / 档口备注（选填）" value="' + esc(f.pickupNote) + '" />' +
+        "</div>" +
+        '<div class="field"><div class="label">送达地点 <span class="req">*</span></div>' +
+          '<input class="input" data-field="deliver" placeholder="例如：紫荆公寓 3 号楼 302" value="' + esc(f.deliver) + '" />' +
+          quickPick("deliver", ["紫荆公寓 3 号楼", "图书馆 B 座", "博士生公寓 2 栋"], f.deliver) +
+        "</div>" +
+        '<div class="field"><div class="label">期望时间窗</div><div class="chips">' + winChips + "</div></div>" +
+        '<div class="field"><div class="label">悬赏价 <span class="req">*</span></div>' +
+          '<div class="stepper">' +
+            '<button data-action="reward" data-value="-1">−</button>' +
+            '<div class="val"><span>¥</span>' + f.reward + "</div>" +
+            '<button data-action="reward" data-value="1">+</button>' +
+          "</div>" +
+          '<p class="hint" style="text-align:left;margin-top:6px">建议 ¥6–15；低于 ¥5 的订单接单率明显下降。</p>' +
+        "</div>" +
+        '<div class="field"><div class="label">备注</div>' +
+          '<textarea class="input" data-field="note" placeholder="易碎、怕凉、联系方式等特殊要求">' + esc(f.note) + "</textarea>" +
+        "</div>" +
+        '<button class="btn btn-primary" data-action="publish" ' + (f.pickup && f.deliver ? "" : "disabled") + ">立即发布 · 悬赏 ¥" + f.reward + "</button>" +
+      "</div>" +
+      '<div class="banner">' + MINI.shield + '<div><b>信用保障：</b>跑腿员需信用分 ≥ 80 才能接单；订单超时或异常，双方都可申诉并记录信用。</div></div>';
+  }
+
+  /* ---------------- 发单方：我的订单 ---------------- */
+  function posterOrderCard(o) {
+    var m = typeMeta(o.type);
+    var st = STATUS[o.status];
+    var actions = "";
+    if (o.status === "open") {
+      actions = '<button class="btn btn-sm btn-ghost" data-action="cancel" data-id="' + o.id + '">取消订单</button>' +
+        '<span class="small muted" style="margin-left:8px">正在等待跑腿员接单…</span>';
+    } else if (o.status === "accepted" || o.status === "picked" || o.status === "delivering") {
+      actions = '<button class="btn btn-sm btn-ghost" data-action="advance" data-id="' + o.id + '">演示：推进进度</button>' +
+        '<button class="btn btn-sm btn-line" data-action="cancel" data-id="' + o.id + '">取消</button>';
+    } else if (o.status === "delivered") {
+      actions = '<button class="btn btn-sm btn-primary" data-action="openreview" data-id="' + o.id + '">确认收货并评价</button>';
+    } else if (o.status === "done") {
+      actions = '<div style="width:100%"><div class="small" style="color:#ffb020;letter-spacing:1px">' + starRow(o.rating || 5) + "</div>" +
+        (o.review ? '<div class="small muted" style="margin-top:4px">“' + esc(o.review) + '”</div>' : "") + "</div>";
+    } else if (o.status === "cancelled") {
+      actions = '<span class="small muted">订单已取消</span>';
+    }
+
+    return '<div class="card tight order">' +
+      '<span class="accent" style="background:' + st.color + '"></span>' +
+      '<div class="between" style="margin-bottom:2px">' +
+        '<div class="tagline">' +
+          '<span class="pill type-tag">' + m.icon + " " + m.name + "</span>" +
+          '<span class="small muted">' + esc(o.win) + "</span>" +
+        "</div>" +
+        statusPill(o.status) +
+      "</div>" +
+      routeHtml(o) +
+      (FLOW.indexOf(o.status) >= 0 ? stepsHtml(o.status) : "") +
+      (o.runner ? '<div class="runner">' + avatar(o.runner, "a2") +
+        '<div class="grow"><div style="font-size:12.5px;font-weight:600">跑腿员 ' + esc(o.runner) + "</div>" +
+        '<div class="tiny muted">接单于 ' + esc(o.createdAt || "刚刚") + "</div></div>" +
+        '<span class="credit-mini">信用 ' + o.runnerCredit + "</span></div>" : "") +
+      '<div class="between" style="padding-top:10px;border-top:1px dashed var(--line)">' +
+        '<div><span class="money"><small>¥</small>' + o.reward + '</span><span class="tiny muted" style="margin-left:6px">悬赏</span></div>' +
+        '<div class="row" style="gap:8px">' + actions + "</div>" +
+      "</div>" +
+      (o.note ? '<div class="small muted" style="margin-top:8px">备注：' + esc(o.note) + "</div>" : "") +
+    "</div>";
+  }
+
+  function viewPostOrders() {
+    var list = S.orders.filter(function (o) { return o.mine; });
+    var active = list.filter(function (o) { return ["open", "accepted", "picked", "delivering", "delivered"].indexOf(o.status) >= 0; });
+    var pending = list.filter(function (o) { return o.status === "delivered"; });
+    var done = list.filter(function (o) { return o.status === "done"; });
+
+    if (!list.length) {
+      return '<div class="page-title">我的订单</div><div class="card"><div class="empty">' + MINI.mailbox + '还没有发布过订单<br/>去「发布」页试试吧</div></div></div>';
+    }
+    return '<div class="page-title">我的订单</div>' +
+      '<p class="page-sub">进行中 ' + active.length + " 单 · 待评价 " + pending.length + " 单 · 已完成 " + done.length + " 单</p>" +
+      list.map(posterOrderCard).join("");
+  }
+
+  /* ---------------- 跑腿员：抢单大厅 ---------------- */
+  function marketCard(o) {
+    var m = typeMeta(o.type);
+    var locked = S.credit < (o.creditReq || 0);
+    return '<div class="card tight order">' +
+      '<span class="accent" style="background:' + (locked ? "#cbd5e1" : "#07c160") + '"></span>' +
+      '<div class="between" style="margin-bottom:2px">' +
+        '<div class="row" style="gap:6px">' + avatar(o.poster, "a3") +
+          '<div><div style="font-size:12.5px;font-weight:700">' + esc(o.poster) + '</div>' +
+          '<div class="tiny muted">' + esc(o.distance || "") + "</div></div></div>" +
+        '<span class="credit-mini">信用 ' + o.posterCredit + "</span>" +
+      "</div>" +
+      '<div class="tagline" style="margin-top:10px">' +
+        '<span class="pill type-tag">' + m.icon + " " + m.name + "</span>" +
+        '<span class="small muted">' + esc(o.win) + "</span>" +
+      "</div>" +
+      routeHtml(o) +
+      (o.note ? '<div class="small muted" style="margin:-2px 0 10px">“' + esc(o.note) + '”</div>' : "") +
+      (locked ? '<div class="lock">该订单要求信用分 ≥ ' + o.creditReq + "，当前 " + S.credit + "，暂不可接</div>" : "") +
+      '<div class="between" style="padding-top:9px;border-top:1px dashed var(--line)">' +
+        '<div><span class="money"><small>¥</small>' + o.reward + "</span>" +
+        '<span class="tiny muted" style="margin-left:6px">' + esc(o.win) + "</span></div>" +
+        '<button class="btn btn-sm ' + (locked ? "btn-ghost" : "btn-primary") + '" data-action="accept" data-id="' + o.id + '"' + (locked ? " disabled" : "") + ">" +
+          (locked ? "信用不足" : "立即接单") + "</button>" +
+      "</div>" +
+    "</div>";
+  }
+
+  function viewMarket() {
+    var list = S.orders.filter(function (o) { return !o.mine && !o.runnerMe && o.status === "open"; });
+    var head = '<div class="page-title">抢单大厅</div>' +
+      '<p class="page-sub">今天已入账 ¥' + S.earnings + " · 我的信用 " + S.credit + "（接单门槛 ≥ 80，高价单 ≥ 95）</p>";
+    if (!list.length) {
+      return head + '<div class="card"><div class="empty">' + MINI.courier + '附近暂时没有可接订单<br/>去「发布」页发一单试试流程</div></div>';
+    }
+    return head + list.map(marketCard).join("") +
+      '<div class="banner">' + MINI.lock + '<div><b>门槛机制：</b>悬赏越高的订单，发单方可设置更高信用门槛。信用不足时按钮不可点，这是平台的核心监督手段。</div></div>';
+  }
+
+  /* ---------------- 跑腿员：我的任务 ---------------- */
+  function viewTasks() {
+    var mine = S.orders.filter(function (o) { return o.runnerMe; });
+    var active = mine.filter(function (o) { return FLOW.indexOf(o.status) >= 0; });
+    var done = mine.filter(function (o) { return o.status === "done"; });
+
+    function taskCard(o) {
+      var m = typeMeta(o.type);
+      var next = { accepted: "标记已取件", picked: "开始配送", delivering: "标记已送达" }[o.status];
+      var body = active.indexOf(o) >= 0
+        ? stepsHtml(o.status) +
+          '<div class="between" style="padding-top:10px;border-top:1px dashed var(--line)">' +
+            '<span class="money"><small>¥</small>' + o.reward + "</span>" +
+            '<button class="btn btn-sm btn-primary" data-action="progress" data-id="' + o.id + '">' + (next || "已完成") + "</button>" +
+          "</div>"
+        : '<div class="between"><span class="small muted">已完成 · 收入</span>' +
+          '<span class="money"><small>¥</small>' + o.reward + "</span></div>";
+      return '<div class="card tight order">' +
+        '<span class="accent" style="background:' + (STATUS[o.status] || STATUS.open).color + '"></span>' +
+        '<div class="between" style="margin-bottom:2px">' +
+          '<div class="tagline"><span class="pill type-tag">' + m.icon + " " + m.name + "</span>" +
+          '<span class="small muted">发单方 ' + esc(o.poster) + "</span></div>" +
+          statusPill(o.status) +
+        "</div>" +
+        routeHtml(o) +
+        (o.note ? '<div class="small muted" style="margin:-2px 0 10px">备注：' + esc(o.note) + "</div>" : "") +
+        body +
+      "</div>";
+    }
+
+    return '<div class="page-title">我的任务</div>' +
+      '<p class="page-sub">进行中 ' + active.length + " 单 · 今日完成 " + done.length + " 单 · 收入 ¥" + S.earnings + "</p>" +
+      (mine.length ? mine.map(taskCard).join("") : '<div class="card"><div class="empty">' + MINI.courier + '还没有接单记录<br/>去「抢单」看看附近的订单</div></div>');
+  }
+
+  /* ---------------- 我的 ---------------- */
+  function viewMe() {
+    var doneCnt = S.orders.filter(function (o) { return o.status === "done"; }).length;
+    return '<div class="credit-hero">' +
+        '<div class="between" style="align-items:flex-start">' +
+          "<div><div style=\"font-size:12px;opacity:.9;font-weight:600\">我的信用分</div>" +
+          '<div class="num">' + S.credit + "<small>/ 100</small></div>" +
+          '<span class="lvl">' + levelOf(S.credit) + "</span></div>" +
+          '<div style="text-align:right;font-size:11.5px;opacity:.92;line-height:1.7">' +
+            "好评率<br/><b style=\"font-size:18px\">" + (S.reviews ? Math.min(100, 94 + Math.floor(S.credit / 20)) : 0) + "%</b></div>" +
+        "</div>" +
+        '<div style="margin-top:14px;font-size:11.5px;opacity:.95;line-height:1.6">' +
+          "信用分影响接单门槛与曝光排序：完成订单 +2～3，被 5 星好评额外 +1，取消 / 超时 −3。" +
+        "</div>" +
+      "</div>" +
+      '<div class="card tight"><div class="stat3">' +
+        '<div class="s"><div class="v">' + doneCnt + '</div><div class="k">完成订单</div></div>' +
+        '<div class="s"><div class="v">¥' + S.earnings + '</div><div class="k">跑腿收入</div></div>' +
+        '<div class="s"><div class="v">' + S.credit + '</div><div class="k">信用分</div></div>' +
+      "</div></div>" +
+      '<div class="card">' +
+        '<div class="between" style="margin-bottom:4px"><div class="label" style="margin:0">信用记录</div>' +
+          '<span class="tiny muted">模拟数据</span></div>' +
+        S.logs.map(function (l) {
+          return '<div class="log"><div class="grow"><div>' + esc(l.t) + '</div><div class="d">' + esc(l.time) + "</div></div>" +
+            '<span class="' + (String(l.d).charAt(0) === "-" ? "minus" : "plus") + '">' + esc(l.d) + "</span></div>";
+        }).join("") +
+      "</div>" +
+      '<div class="banner">' + MINI.flask + '<div><b>演示说明：</b>本原型无后端、无真实支付与位置服务，全部数据为本地模拟，刷新页面即恢复初始状态。</div></div>' +
+      '<button class="btn btn-ghost" data-action="reset">重置演示数据</button>' +
+      '<p class="hint">校园跑腿 · 概念验证原型 v0.1</p>';
+  }
+
+  /* ---------------- 骨架 ---------------- */
+  var ICONS = {
+    post: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>',
+    list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
+    bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7Z"/></svg>',
+    box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5v-7Z"/><path d="M4 8.5 12 13l8-4.5M12 13v7"/></svg>',
+    me: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.9 7.5 5.5"/></svg>'
+  };
+
+  function tabs() {
+    return S.role === "poster"
+      ? [{ k: "post", n: "发布", i: "post" }, { k: "orders", n: "订单", i: "list" }, { k: "me", n: "我的", i: "me" }]
+      : [{ k: "market", n: "抢单", i: "bolt" }, { k: "tasks", n: "任务", i: "box" }, { k: "me", n: "我的", i: "me" }];
+  }
+
+  function render() {
+    // 角色切换
+    document.getElementById("seg").innerHTML =
+      '<button class="' + (S.role === "poster" ? "on" : "") + '" data-action="role" data-role="poster">我是发单方</button>' +
+      '<button class="' + (S.role === "runner" ? "on" : "") + '" data-action="role" data-role="runner">我是跑腿员</button>';
+    document.getElementById("creditChip").textContent = S.credit;
+
+    var html = "";
+    if (S.tab === "post") html = viewPost();
+    else if (S.tab === "orders") html = viewPostOrders();
+    else if (S.tab === "market") html = viewMarket();
+    else if (S.tab === "tasks") html = viewTasks();
+    else html = viewMe();
+
+    document.getElementById("view").innerHTML = html;
+
+    document.getElementById("tabbar").innerHTML = tabs().map(function (t) {
+      return '<button class="' + (S.tab === t.k ? "on" : "") + '" data-action="tab" data-tab="' + t.k + '">' +
+        ICONS[t.i] + "<span>" + t.n + "</span></button>";
+    }).join("");
+
+    renderModal();
+  }
+
+  function renderModal() {
+    var root = document.getElementById("modalRoot");
+    if (!S.review) { root.innerHTML = ""; return; }
+    var o = orderById(S.review.id) || {};
+    var r = S.review;
+    var tags = ["准时送达", "态度友好", "妥善包装", "沟通顺畅"];
+    root.innerHTML = '<div class="mask" data-action="closereview">' +
+      '<div class="sheet" data-stop="1">' +
+        '<div class="grabber"></div>' +
+        "<h3>评价本次跑腿</h3>" +
+        '<div class="small muted">' + esc(o.runner || "跑腿员") + " · " + esc(o.pickup || "") + " → " + esc(o.deliver || "") + "</div>" +
+        '<div class="stars">' +
+          [1, 2, 3, 4, 5].map(function (i) {
+            return '<button class="' + (i <= r.stars ? "on" : "") + '" data-action="star" data-value="' + i + '">★</button>';
+          }).join("") +
+        "</div>" +
+        '<div class="tiny muted" style="text-align:center">' + (r.stars >= 5 ? "5 星好评，跑腿员信用 +1" : r.stars >= 4 ? "好评会记录到对方信用档案" : "低于 3 星将进入平台人工复核") + "</div>" +
+        '<div class="chips" style="margin-top:14px;justify-content:center">' +
+          tags.map(function (t) {
+            return '<button class="chip sm ' + (r.tags.indexOf(t) >= 0 ? "on" : "") + '" data-action="rtag" data-value="' + esc(t) + '">' + esc(t) + "</button>";
+          }).join("") +
+        "</div>" +
+        '<div style="height:12px"></div>' +
+        '<textarea class="input" data-field="reviewText" placeholder="说说这次体验（选填）">' + esc(r.text) + "</textarea>" +
+        '<div style="height:14px"></div>' +
+        '<button class="btn btn-primary" data-action="submitreview">提交评价 · 信用 +' + (2 + (r.stars >= 5 ? 1 : 0)) + "</button>" +
+      "</div></div>";
+  }
+
+  /* ---------------- 交互 ---------------- */
+  function advanceStatus(o) {
+    var i = FLOW.indexOf(o.status);
+    if (i < 0 || i >= FLOW.length - 1) return false;
+    o.status = FLOW[i + 1];
+    return true;
+  }
+
+  document.addEventListener("click", function (e) {
+    var el = e.target.closest("[data-action]");
+    if (!el) return;
+    var act = el.getAttribute("data-action");
+
+    if (act === "role") {
+      S.role = el.getAttribute("data-role");
+      S.tab = S.role === "poster" ? "post" : "market";
+      render();
+      return;
+    }
+    if (act === "tab") {
+      S.tab = el.getAttribute("data-tab");
+      render();
+      document.getElementById("view").scrollTop = 0;
+      return;
+    }
+    if (act === "settype") {
+      S.form.type = el.getAttribute("data-value");
+      render();
+      return;
+    }
+    if (act === "setfield") {
+      S.form[el.getAttribute("data-field")] = el.getAttribute("data-value");
+      render();
+      return;
+    }
+    if (act === "reward") {
+      var d = parseInt(el.getAttribute("data-value"), 10);
+      S.form.reward = Math.min(50, Math.max(1, S.form.reward + d));
+      render();
+      return;
+    }
+    if (act === "publish") {
+      var f = S.form;
+      if (!f.pickup.trim() || !f.deliver.trim()) { toast("请先填写取件和送达地点"); return; }
+      var o = {
+        id: uid("A"), mine: true, type: f.type,
+        pickup: f.pickup.trim(), pickupNote: f.pickupNote.trim(),
+        deliver: f.deliver.trim(), deliverNote: f.deliverNote.trim(),
+        win: f.win, reward: f.reward, note: f.note.trim(),
+        status: "open", createdAt: "刚刚"
+      };
+      S.orders.unshift(o);
+      S.form = { type: f.type, pickup: "", pickupNote: "", deliver: "", deliverNote: "", win: "30 分钟内", reward: 8, note: "" };
+      S.tab = "orders";
+      render();
+      toast("发布成功，正在等待跑腿员接单");
+      // 演示：几秒后模拟一位跑腿员接单
+      setTimeout(function () {
+        if (o.status !== "open") return;
+        o.status = "accepted";
+        o.runner = "陈默";
+        o.runnerCredit = 91;
+        render();
+        toast("跑腿员 陈默 已接单");
+      }, 7000);
+      return;
+    }
+    if (act === "cancel") {
+      var co = orderById(el.getAttribute("data-id"));
+      if (!co) return;
+      co.status = "cancelled";
+      S.credit = Math.max(0, S.credit - 3);
+      log("主动取消订单 #" + co.id, -3);
+      render();
+      toast("订单已取消，信用分 −3");
+      return;
+    }
+    if (act === "advance") {
+      var ao = orderById(el.getAttribute("data-id"));
+      if (ao && advanceStatus(ao)) {
+        render();
+        toast("进度已更新：" + STATUS[ao.status].label);
+      }
+      return;
+    }
+    if (act === "openreview") {
+      var ro = orderById(el.getAttribute("data-id"));
+      if (!ro) return;
+      S.review = { id: ro.id, stars: 5, tags: [], text: "" };
+      renderModal();
+      return;
+    }
+    if (act === "closereview") {
+      if (e.target.closest("[data-stop]")) return;
+      S.review = null;
+      renderModal();
+      return;
+    }
+    if (act === "star") {
+      if (!S.review) return;
+      S.review.stars = parseInt(el.getAttribute("data-value"), 10);
+      renderModal();
+      return;
+    }
+    if (act === "rtag") {
+      if (!S.review) return;
+      var t = el.getAttribute("data-value");
+      var i = S.review.tags.indexOf(t);
+      if (i >= 0) S.review.tags.splice(i, 1); else S.review.tags.push(t);
+      renderModal();
+      return;
+    }
+    if (act === "submitreview") {
+      if (!S.review) return;
+      var or = orderById(S.review.id);
+      if (!or) return;
+      or.status = "done";
+      or.rating = S.review.stars;
+      or.review = S.review.text.trim() || S.review.tags.join("、");
+      S.reviews += 1;
+      var gain = 2 + (S.review.stars >= 5 ? 1 : 0);
+      S.credit = Math.min(100, S.credit + gain);
+      log("完成订单 #" + or.id + " · 评价 " + S.review.stars + " 星", gain);
+      S.review = null;
+      render();
+      toast("评价已提交，信用分 +" + gain);
+      return;
+    }
+    if (act === "accept") {
+      var ac = orderById(el.getAttribute("data-id"));
+      if (!ac) return;
+      if (S.credit < (ac.creditReq || 0)) { toast("信用分不足，暂不可接该订单"); return; }
+      ac.runnerMe = true;
+      ac.runner = "我";
+      ac.status = "accepted";
+      ac.createdAt = "刚刚";
+      S.tab = "tasks";
+      render();
+      toast("接单成功，请按时取件");
+      return;
+    }
+    if (act === "progress") {
+      var po = orderById(el.getAttribute("data-id"));
+      if (!po) return;
+      if (po.status === "delivering") {
+        po.status = "delivered";
+        S.earnings += po.reward;
+        S.credit = Math.min(100, S.credit + 2);
+        log("完成跑腿订单 · " + esc(po.pickup) + " → " + esc(po.deliver), 2);
+        render();
+        toast("已送达，悬赏 ¥" + po.reward + " 已入账，信用 +2");
+        return;
+      }
+      if (advanceStatus(po)) {
+        render();
+        toast("进度已更新：" + STATUS[po.status].label);
+      }
+      return;
+    }
+    if (act === "reset") {
+      location.reload();
+      return;
+    }
+  });
+
+  // 输入同步
+  document.addEventListener("input", function (e) {
+    var el = e.target;
+    var field = el.getAttribute("data-field");
+    if (!field) return;
+    if (field === "reviewText") {
+      if (S.review) S.review.text = el.value;
+      return;
+    }
+    if (S.form[field] !== el.value) {
+      S.form[field] = el.value;
+      // 只在发布页做轻量更新：同步按钮可用状态
+      if (S.tab === "post") {
+        var btn = document.querySelector('[data-action="publish"]');
+        if (btn) {
+          var ok = !!(S.form.pickup.trim() && S.form.deliver.trim());
+          btn.disabled = !ok;
+          btn.textContent = "立即发布 · 悬赏 ¥" + S.form.reward;
+        }
+      }
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

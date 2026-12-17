@@ -1,0 +1,52 @@
+.sheet-root {
+  position: relative;
+  z-index: 900;
+}
+
+.sheet--frame {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 430px;
+  animation: sheet-up 0.22s ease-out;
+}
+
+.sheet__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-bottom: 10px;
+}
+
+.sheet__subtitle {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #8a97ac;
+}
+
+.sheet__close {
+  font-size: 12px;
+  color: #8a97ac;
+  padding: 2px 0 2px 8px;
+}
+
+.sheet__body {
+  height: 46vh;
+}
+
+.sheet__footer {
+  padding-top: 12px;
+  border-top: 1px solid rgba(22, 33, 47, 0.07);
+  margin-top: 8px;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translate(-50%, 100%);
+  }
+  to {
+    transform: translate(-50%, 0);
+  }
+}
