@@ -37,6 +37,7 @@ import {
 import {
   computePromisedDeliverAt,
   checkRunnerCredit,
+  isSuspiciousRating,
   validateCreditRequirement,
   validateOrderDraft
 } from './validation'
@@ -473,7 +474,16 @@ export const autoConfirmDue = (
   state: ErrandState,
   now: number
 ): RuleResult<{ state: ErrandState; confirmed: string[]; ledgerIds: string[] }> => {
-  const due = state.orders.filter((o) => isAutoConfirmDue(o, now))
+  // 争议中 / 申诉中的订单一律不自动确认，避免把未决异常单结算掉
+  const hasPendingAppeal = (orderId: string) =>
+    state.appeals.some((a) => a.orderId === orderId && a.status === 'PENDING')
+  const due = state.orders.filter(
+    (o) =>
+      isAutoConfirmDue(o, now) &&
+      !o.anomaly?.pending &&
+      !(o.ratingHold && o.ratingHold.status === 'HELD') &&
+      !hasPendingAppeal(o.id)
+  )
   if (!due.length) {
     return ok({ state, confirmed: [], ledgerIds: [] }, '没有需要自动确认的订单')
   }
@@ -668,7 +678,13 @@ export interface RateOrderInput {
 export const rateOrder = (
   state: ErrandState,
   input: RateOrderInput
-): RuleResult<{ state: ErrandState; order: ErrandOrder; targetDelta: number; selfDelta: number }> => {
+): RuleResult<{
+  state: ErrandState
+  order: ErrandOrder
+  targetDelta: number
+  selfDelta: number
+  ratingHeld: boolean
+}> => {
   const next = clone(state)
   const order = getOrderById(next, input.orderId)
   if (!order) return fail('ORDER_NOT_FOUND')
@@ -695,6 +711,8 @@ export const rateOrder = (
 
   const good = input.stars >= 4
   const bad = input.stars <= 2
+  // 疑似恶意评价：先挂起不计分，被评方可申诉（R-10 防刷）
+  const suspicious = bad && isSuspiciousRating(input.stars, rating.tags, rating.comment)
   let targetEvent: CreditEvent | null = null
   if (isPoster) {
     if (good) targetEvent = 'review_good'
@@ -703,6 +721,7 @@ export const rateOrder = (
     if (good) targetEvent = 'order_done_poster'
     else if (bad) targetEvent = 'review_bad_poster'
   }
+  if (suspicious) targetEvent = null
 
   let targetDelta = 0
   const targetRole: CreditRole = isPoster ? 'runner' : 'poster'
@@ -718,6 +737,30 @@ export const rateOrder = (
       note: `${input.stars} 星评价`
     })
     if (res.ok) targetDelta = res.data.applied
+  }
+  const holdLedgerIds: string[] = []
+  if (suspicious) {
+    const holdRes = grantCredit(next.credit, {
+      userId: targetId,
+      userName: isPoster ? order.runnerName : order.posterName,
+      role: targetRole,
+      event: 'review_held',
+      orderId: order.id,
+      orderNo: order.no,
+      now: input.now,
+      note: '疑似恶意评价，暂不计分，等待申诉'
+    })
+    if (holdRes.ok) holdLedgerIds.push(holdRes.data.entry.id)
+    order.ratingHold = {
+      id: uid('rh'),
+      status: 'HELD',
+      stars: input.stars,
+      by: input.by,
+      targetRole,
+      reason: '1—2 星且无标签、说明不足 8 字，系统判定疑似恶意评价',
+      createdAt: input.now,
+      ledgerIds: holdLedgerIds
+    }
   }
   // 评价方自身恒为 0，仍写一条 0 流水便于审计
   const selfRole: CreditRole = isPoster ? 'poster' : 'runner'
@@ -744,8 +787,70 @@ export const rateOrder = (
   )
   next.revision += 1
   return ok(
-    { state: next, order, targetDelta, selfDelta: 0 },
-    `评价已提交，对方信用 ${targetDelta >= 0 ? '+' : ''}${targetDelta}`
+    { state: next, order, targetDelta, selfDelta: 0, ratingHeld: suspicious },
+    suspicious
+      ? '评价已提交，疑似恶意评价已挂起不计分，被评方可在 24 小时内申诉'
+      : `评价已提交，对方信用 ${targetDelta >= 0 ? '+' : ''}${targetDelta}`
+  )
+}
+
+export interface ResolveRatingHoldInput {
+  orderId: string
+  /** true = 认定为恶意评价（撤销、不计分）；false = 差评有效（补扣 −2） */
+  malicious: boolean
+  note: string
+  now: number
+}
+
+/** 平台处理疑似恶意评价：认定恶意则不计分，确认差评则补扣分 */
+export const resolveRatingHold = (
+  state: ErrandState,
+  input: ResolveRatingHoldInput
+): RuleResult<{ state: ErrandState; order: ErrandOrder; ledgerIds: string[] }> => {
+  const next = clone(state)
+  const order = getOrderById(next, input.orderId)
+  if (!order) return fail('ORDER_NOT_FOUND')
+  const hold = order.ratingHold
+  if (!hold || hold.status !== 'HELD') {
+    return fail('APPEAL_NOT_PENDING', { message: '该订单没有待处理的疑似评价' })
+  }
+  const ledgerIds: string[] = []
+  if (!input.malicious) {
+    const targetId = hold.targetRole === 'runner' ? order.runnerId : order.posterId
+    if (targetId) {
+      const event: CreditEvent = hold.targetRole === 'runner' ? 'review_bad' : 'review_bad_poster'
+      const res = grantCredit(next.credit, {
+        userId: targetId,
+        userName: hold.targetRole === 'runner' ? order.runnerName : order.posterName,
+        role: hold.targetRole,
+        event,
+        orderId: order.id,
+        orderNo: order.no,
+        now: input.now,
+        note: input.note || '差评经复核有效'
+      })
+      if (res.ok) ledgerIds.push(res.data.entry.id)
+    }
+    hold.status = 'CONFIRMED'
+  } else {
+    hold.status = 'REVOKED'
+  }
+  hold.resolvedAt = input.now
+  hold.note = input.note
+  hold.ledgerIds = [...hold.ledgerIds, ...ledgerIds]
+  order.ratingHold = hold
+  pushTimeline(
+    order,
+    input.malicious ? '疑似恶意评价已撤销' : '差评复核有效',
+    '平台仲裁',
+    input.now,
+    input.note,
+    input.malicious ? 'success' : 'danger'
+  )
+  next.revision += 1
+  return ok(
+    { state: next, order, ledgerIds },
+    input.malicious ? '已认定恶意评价，差评不计分' : '确认差评有效，−2 分已生效'
   )
 }
 

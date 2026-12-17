@@ -41,13 +41,7 @@ import {
   ordersOfRunner
 } from '../services/selectors'
 import { checkRunnerCredit, creditRequirementCardText } from '../services/validation'
-import {
-  buildMockErrandState,
-  DEFAULT_POSTER_ID,
-  DEFAULT_RUNNER_ID,
-  MOCK_POSTERS,
-  MOCK_RUNNERS
-} from '../mock'
+import { buildMockErrandState, DEFAULT_ACCOUNT, MOCK_ACCOUNTS } from '../mock'
 import { migrateLegacyState, type LegacyStateShape } from '../services/migration'
 import type { RuleResult } from '../services/codes'
 import type { CancelOrderInput } from '../services/types'
@@ -112,12 +106,10 @@ const commitResult = <D extends { state: ErrandState }>(result: RuleResult<D>): 
   return result
 }
 
-export const defaultPoster = MOCK_POSTERS.find((p) => p.id === DEFAULT_POSTER_ID) as {
-  id: string
-  name: string
-}
-
-export const defaultRunner = MOCK_RUNNERS.find((r) => r.id === DEFAULT_RUNNER_ID) as (typeof MOCK_RUNNERS)[number]
+/** 演示账号：同一账号同时是发单方与跑腿员，两种身份各一套信用分 */
+export const defaultAccount = DEFAULT_ACCOUNT
+export const defaultPoster = { id: DEFAULT_ACCOUNT.id, name: DEFAULT_ACCOUNT.name }
+export const defaultRunner = DEFAULT_ACCOUNT
 
 export const errandActions = {
   /** 发布订单（缺省发单方 = 演示账号 p1） */
@@ -153,7 +145,7 @@ export const errandActions = {
     }
   ) {
     const runnerId = input.runnerId || defaultRunner.id
-    const profile = MOCK_RUNNERS.find((r) => r.id === runnerId)
+    const profile = MOCK_ACCOUNTS.find((r) => r.id === runnerId)
     return commitResult(
       acceptOrderOp(state, {
         orderId: input.orderId,
@@ -320,6 +312,25 @@ export const errandHelpers = {
       poster: getScore(d.credit, userId, 'poster'),
       runner: getScore(d.credit, userId, 'runner')
     }
+  },
+  /** 当前登录账号（两套分同屏只展示该账号自己的） */
+  account(d: ErrandState, userId: string) {
+    const user = d.credit.users[userId]
+    return {
+      userId,
+      name: user?.name || userId,
+      poster: getScore(d.credit, userId, 'poster'),
+      runner: getScore(d.credit, userId, 'runner')
+    }
+  },
+  /** 全部账号（后台/仲裁台用，页面「我的」不得并排展示他人） */
+  accounts(d: ErrandState) {
+    return Object.keys(d.credit.users).map((id) => ({
+      userId: id,
+      name: d.credit.users[id].name,
+      poster: d.credit.users[id].poster,
+      runner: d.credit.users[id].runner
+    }))
   },
   creditHistory(d: ErrandState, userId: string, role: CreditRole) {
     return creditHistory(d.credit, userId, role)

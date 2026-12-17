@@ -275,7 +275,8 @@ export interface CreditEventRule {
 export const CREDIT_EVENT_RULES: CreditEventRule[] = [
   // 跑腿员（B.2）
   { role: 'runner', event: 'order_done', delta: 2, label: '确认收货完成一单' },
-  { role: 'runner', event: 'review_good', delta: 1, label: '被发单方评 4—5 星' },
+  // 演示调参：附录 B 原为 +1，为保证「5 星好评至少 +2」可现场演示上调为 +2
+  { role: 'runner', event: 'review_good', delta: 2, label: '被发单方评 4—5 星' },
   { role: 'runner', event: 'on_time_bonus', delta: 1, label: '按时送达' },
   { role: 'runner', event: 'late_done', delta: -1, label: '超时但最终完成' },
   { role: 'runner', event: 'review_bad', delta: -2, label: '被发单方评 1—2 星' },
@@ -289,6 +290,12 @@ export const CREDIT_EVENT_RULES: CreditEventRule[] = [
   },
   { role: 'runner', event: 'no_fault_cancel', delta: 0, label: '无责取消' },
   { role: 'runner', event: 'review_given', delta: 0, label: '跑腿员主动评价发单方' },
+  {
+    role: 'runner',
+    event: 'review_held',
+    delta: 0,
+    label: '疑似恶意评价，暂不计分（待申诉）'
+  },
   { role: 'runner', event: 'runner_timeout_fault', delta: -3, label: '判责：跑腿员超时 / 失联' },
   { role: 'runner', event: 'damage_confirmed', delta: -3, label: '判责：物品损坏且证据成立' },
   // 发单方（B.3）
@@ -302,6 +309,12 @@ export const CREDIT_EVENT_RULES: CreditEventRule[] = [
   { role: 'poster', event: 'review_bad_poster', delta: -2, label: '被跑腿员评 1—2 星' },
   { role: 'poster', event: 'no_fault_cancel', delta: 0, label: '无责取消' },
   { role: 'poster', event: 'review_given', delta: 0, label: '发单方主动评价跑腿员' },
+  {
+    role: 'poster',
+    event: 'review_held',
+    delta: 0,
+    label: '疑似恶意评价，暂不计分（待申诉）'
+  },
   // 系统
   {
     role: 'poster',
@@ -367,6 +380,13 @@ export const ANOMALY_META: Record<
   damaged: { label: '损坏', hint: '物品在代办过程中损坏' },
   lost: { label: '丢失', hint: '物品遗失' },
   disputed: { label: '争议中', hint: '双方存在争议，等待平台判定' }
+}
+
+/** 疑似恶意评价判定阈值（R-10 防刷）：≤2 星、无标签、文字不足 8 字 */
+export const SUSPICIOUS_REVIEW = {
+  maxStars: 2,
+  minCommentLength: 8,
+  requireEmptyTags: true
 }
 
 /** 新数据层本地存储键（与旧 store 的 campus_errand_state_v2 完全隔离） */

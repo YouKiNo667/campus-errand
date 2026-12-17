@@ -70,6 +70,7 @@ export type CreditEvent =
   | 'not_delivered_confirmed'
   | 'no_fault_cancel'
   | 'review_given'
+  | 'review_held'
   | 'runner_timeout_fault'
   | 'damage_confirmed'
   // poster
@@ -127,6 +128,26 @@ export interface Rating {
   comment: string
   at: number
   by: PartyId
+}
+
+/**
+ * 疑似恶意评价挂起记录（R-10 防刷）：
+ * 1—2 星且无标签、文字过短时先不计分，被评方可申诉；
+ * REVOKED = 认定恶意（差评撤销、不计分），CONFIRMED = 差评有效（补扣 −2）。
+ */
+export interface RatingHold {
+  id: string
+  status: 'HELD' | 'REVOKED' | 'CONFIRMED'
+  stars: number
+  /** 评价方身份 */
+  by: PartyId
+  /** 被评方身份（申诉主体） */
+  targetRole: CreditRole
+  reason: string
+  createdAt: number
+  resolvedAt?: number
+  note?: string
+  ledgerIds: string[]
 }
 
 export interface AnomalyRecord {
@@ -210,6 +231,8 @@ export interface AppealRecord {
   reasonText: string
   evidence: OrderEvidence[]
   status: AppealStatus
+  /** cancellation = 取消/未收到判责申诉；rating = 疑似恶意评价申诉 */
+  kind?: 'cancellation' | 'rating'
   /** 待冲正的流水 */
   ledgerIds: string[]
   createdAt: number
@@ -259,6 +282,8 @@ export interface ErrandOrder {
   cancellation?: CancellationRecord
   ratingByPoster?: Rating
   ratingByRunner?: Rating
+  /** 疑似恶意评价挂起，先不计分，被评方可申诉 */
+  ratingHold?: RatingHold
   system: SystemEvidence
   source: 'seed' | 'mock' | 'user' | 'migration'
   revision: number

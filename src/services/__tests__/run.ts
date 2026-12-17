@@ -23,11 +23,18 @@ import {
   raiseAnomaly,
   rateOrder,
   resolveAnomaly,
+  resolveRatingHold,
   setCreditRequirement,
   startDelivery,
   cancelOrder
 } from '../orders'
-import { checkRunnerCredit, validateCreditRequirement, validateOrderDraft } from '../validation'
+import {
+  checkRunnerCredit,
+  hasRoomNumber,
+  isSuspiciousRating,
+  validateCreditRequirement,
+  validateOrderDraft
+} from '../validation'
 import {
   createCreditBook,
   creditHistory,
@@ -49,7 +56,7 @@ import {
   sectionOfStage
 } from '../selectors'
 import { migrateLegacyState, mapLegacyType } from '../migration'
-import { buildMockErrandState, MOCK_POSTERS, MOCK_RUNNERS } from '../../mock'
+import { buildMockErrandState, MOCK_ACCOUNTS } from '../../mock'
 import { legacyOrderFixtures } from '../../mock/legacy'
 
 let passed = 0
@@ -79,8 +86,14 @@ const at = (h: number, m = 0) => new Date(2026, 11, 17, h, m, 0).getTime()
 
 const newState = (): ErrandState => {
   const state = createEmptyState()
-  MOCK_POSTERS.forEach((p) => ensureUser(state.credit, p.id, p.name))
-  MOCK_RUNNERS.forEach((r) => ensureUser(state.credit, r.id, r.name))
+  // 测试账号：p1 发单、r1 跑腿，另建 p2 / r2 / r3 用于多账号场景
+  ;[
+    ['p1', '林同学'],
+    ['p2', '高同学'],
+    ['r1', '许一鸣'],
+    ['r2', '陈可'],
+    ['r3', '林小满']
+  ].forEach(([id, name]) => ensureUser(state.credit, id, name))
   return state
 }
 
@@ -186,7 +199,7 @@ test('需求类型只有三类，express 被拒绝', () => {
 
 test('历史 express 数据迁移后不再出现 express，且订单类型合法', () => {
   const { state, report } = migrateLegacyState(
-    { orders: legacyOrderFixtures(BASE), posterId: 'p1', senderName: '林同学' },
+    { orders: legacyOrderFixtures(BASE), posterId: 'u1', senderName: '林同学' },
     BASE
   )
   eq(report.totalOrders, 5, '迁移订单数')
@@ -1012,9 +1025,9 @@ test('发单方 5 星好评：跑腿员 +1，发单方 0 且留一条 0 流水',
   })
   assert(res.ok, `评价失败：${res.ok ? '' : res.message}`)
   if (!res.ok) return
-  eq(res.data.targetDelta, 1, '跑腿员 +1')
+  eq(res.data.targetDelta, 2, '跑腿员 +2（5 星可演示）')
   eq(res.data.selfDelta, 0, '评价方 0')
-  eq(getScore(res.data.state.credit, 'r1', 'runner'), beforeRunner + 1, '跑腿员加分')
+  eq(getScore(res.data.state.credit, 'r1', 'runner'), beforeRunner + 2, '跑腿员加分')
   eq(getScore(res.data.state.credit, 'p1', 'poster'), beforePoster, '发单方不变')
   const reviewGiven = res.data.state.credit.ledger.find(
     (e) => e.orderId === m.order.id && e.event === 'review_given' && e.role === 'poster'
@@ -1033,8 +1046,8 @@ test('发单方 1 星差评：跑腿员 −2；重复评价被拒；未完成不
     orderId: m.order.id,
     by: 'poster',
     stars: 1,
-    tags: [],
-    comment: '洒了一半',
+    tags: ['包装破损'],
+    comment: '洒了一半，包装也破了，体验很差',
     now: BASE + 120000
   })
   assert(res.ok, '差评提交')
@@ -1077,12 +1090,22 @@ test('跑腿员评发单方 4 星：发单方 +2，跑腿员自身 0', () => {
   eq(getScore(res.data.state.credit, 'r1', 'runner'), beforeRunner, '跑腿员不变')
 })
 
-test('信用记录按身份隔离，负向流水带订单号', () => {
+test('信用记录按身份隔离，同账号两套流水互不混淆', () => {
   const { state } = buildMockErrandState(BASE)
-  const posterHistory = creditHistory(state.credit, 'p1', 'poster')
-  const runnerHistory = creditHistory(state.credit, 'p1', 'runner')
-  assert(posterHistory.every((h) => posterHistory.length === 1 || h.orderNo.length > 0), '流水应带订单号')
-  eq(runnerHistory.length, 0, '发单方身份不应出现跑腿员流水')
+  const posterHistory = creditHistory(state.credit, 'u1', 'poster')
+  const runnerHistory = creditHistory(state.credit, 'u1', 'runner')
+  assert(posterHistory.length > 0, '发单方流水不应为空')
+  assert(runnerHistory.length > 0, '跑腿员流水不应为空')
+  const runnerOnly = ['order_done', 'on_time_bonus', 'review_good', 'not_delivered_confirmed']
+  const posterOnly = ['confirm_on_time', 'order_done_poster', 'cancel_after_accept']
+  assert(
+    posterHistory.every((h) => !runnerOnly.includes(h.event)),
+    '发单方流水不应出现跑腿员专属事件'
+  )
+  assert(
+    runnerHistory.every((h) => !posterOnly.includes(h.event)),
+    '跑腿员流水不应出现发单方专属事件'
+  )
 })
 
 // ———————————— 9. 列表分区 ————————————
@@ -1097,7 +1120,7 @@ test('分区归属：进行中含待确认，已完成含已取消', () => {
 
 test('发单方分区：数量、排序、折叠与占位', () => {
   const { state } = buildMockErrandState(BASE)
-  const sections = buildOrderSections(ordersOfPoster(state.orders, 'p1'), {
+  const sections = buildOrderSections(ordersOfPoster(state.orders, 'u1'), {
     view: 'poster',
     now: BASE
   })
@@ -1112,7 +1135,7 @@ test('发单方分区：数量、排序、折叠与占位', () => {
   assert(sections.completed.length > 3, '已完成应超过 3 单')
   eq(sections.completedCollapsed, true, '超过 3 单应折叠')
   eq(sections.visibleCompleted.length, 3, '折叠时展示 3 条')
-  const expanded = buildOrderSections(ordersOfPoster(state.orders, 'p1'), {
+  const expanded = buildOrderSections(ordersOfPoster(state.orders, 'u1'), {
     view: 'poster',
     now: BASE,
     expanded: true
@@ -1130,7 +1153,7 @@ test('发单方分区：数量、排序、折叠与占位', () => {
 
 test('跑腿员分区：超时单置顶并高亮', () => {
   const { state } = buildMockErrandState(BASE)
-  const sections = buildOrderSections(ordersOfRunner(state.orders, 'r1'), {
+  const sections = buildOrderSections(ordersOfRunner(state.orders, 'u1'), {
     view: 'runner',
     now: BASE
   })
@@ -1139,7 +1162,7 @@ test('跑腿员分区：超时单置顶并高亮', () => {
   eq(isOverdue(first, BASE), true, '首单应为超时单')
   assert(sections.counts.overdue >= 1, '超时计数')
   const income = sections.counts.income
-  const expectedIncome = ordersOfRunner(state.orders, 'r1')
+  const expectedIncome = ordersOfRunner(state.orders, 'u1')
     .filter((o) => o.stage === 'DONE')
     .reduce((s, o) => s + o.bounty, 0)
   eq(income, expectedIncome, '收入统计一致')
@@ -1191,12 +1214,12 @@ test('mock 数据：三类类型、信用基线、迁移报告', () => {
     assert(ERRAND_TYPES.includes(o.type), `订单 ${o.no} 类型非法：${o.type}`)
   })
   eq(migrationReport.expressRemoved, 2, '迁移的 express 数量')
-  eq(getScore(state.credit, 'r1', 'runner'), 92, 'r1 跑腿员分 92')
-  eq(getScore(state.credit, 'r2', 'runner'), 86, 'r2 跑腿员分 86')
-  eq(getScore(state.credit, 'r3', 'runner'), 74, 'r3 跑腿员分 74')
-  eq(getScore(state.credit, 'r4', 'runner'), 61, 'r4 跑腿员分 61')
-  eq(getScore(state.credit, 'p1', 'poster'), 94, 'p1 发单方分 94')
-  eq(getScore(state.credit, 'p2', 'poster'), 90, 'p2 发单方分 90')
+  eq(getScore(state.credit, 'u1', 'runner'), 92, 'u1 跑腿员分 92')
+  eq(getScore(state.credit, 'u1', 'poster'), 94, 'u1 发单方分 94')
+  eq(getScore(state.credit, 'u2', 'runner'), 86, 'u2 跑腿员分 86')
+  eq(getScore(state.credit, 'u2', 'poster'), 90, 'u2 发单方分 90')
+  eq(getScore(state.credit, 'u3', 'runner'), 74, 'u3 跑腿员分 74')
+  eq(getScore(state.credit, 'u4', 'runner'), 61, 'u4 跑腿员分 61')
   assert(state.cancellations.length >= 2, '应有取消记录')
 })
 
@@ -1209,6 +1232,231 @@ test('大厅：95 门槛订单对 92 分跑腿员置灰并给出差额文案', (
   assert(!!check.hint && check.hint.includes('按时送达'), '应给出提升建议')
   eq(target.creditRequirement, 95, '门槛 95')
   eq(target.type, 'purchase', '类型为代买商品')
+})
+
+// ———————————— 12. QA 复测回归项 ————————————
+test('争议中订单不会被 24 小时自动确认，也不结算完成分', () => {
+  const m = delivered()
+  const raised = raiseAnomaly(m.state, {
+    orderId: m.order.id,
+    by: 'poster',
+    kind: 'lost',
+    claim: '门口没有找到包裹，要求平台核实',
+    evidence: [{ kind: 'other', note: '货架现场照片（模拟）' }],
+    now: BASE + 60000
+  })
+  assert(raised.ok, `报异常失败：${raised.ok ? '' : raised.message}`)
+  if (!raised.ok) return
+  const res = autoConfirmDue(raised.data.state, BASE + 30 * 3600000)
+  assert(res.ok, '自动确认执行')
+  if (!res.ok) return
+  eq(res.data.confirmed.length, 0, '争议中不应自动确认')
+  const order = res.data.state.orders.find((o) => o.id === m.order.id) as ErrandOrder
+  eq(order.stage, 'CONFIRMING', '订单保持待确认')
+  eq(order.autoConfirmed, undefined, '不应标记自动确认')
+  const settled = res.data.state.credit.ledger.filter(
+    (e) => e.orderId === m.order.id && e.event === 'order_done'
+  )
+  eq(settled.length, 0, '争议中不应结算完成分')
+})
+
+test('已完成订单在 24 小时内仍可申诉，成立后冲正', () => {
+  const m = delivered()
+  const c = confirmOrder(m.state, { orderId: m.order.id, posterId: 'p1', now: BASE + 60000 })
+  assert(c.ok, '确认收货')
+  if (!c.ok) return
+  eq(c.data.order.stage, 'DONE', '订单已完成')
+  const eligible = checkAppealEligibility(c.data.state, m.order.id, 'poster', BASE + 120000)
+  eq(eligible.ok, true, '已完成 24h 内可申诉')
+  const appeal = openAppeal(c.data.state, {
+    orderId: m.order.id,
+    role: 'poster',
+    reasonCode: 'item_issue',
+    reasonText: '实际没有收到货，跑腿员说放在门口但门口没有，请平台核实',
+    evidence: [{ kind: 'other', note: '门口照片（模拟）' }],
+    now: BASE + 180000
+  })
+  assert(appeal.ok, `申诉失败：${appeal.ok ? '' : appeal.message}`)
+  if (!appeal.ok) return
+  const resolved = resolveAppeal(c.data.state, {
+    appealId: appeal.data.appeal.id,
+    upheld: true,
+    resolution: '送达照片与门牌不符，确认未送达',
+    now: BASE + 200000
+  })
+  assert(resolved.ok, '申诉处理')
+  if (!resolved.ok) return
+  eq(getScore(resolved.data.state.credit, 'p1', 'poster'), 90, '发单方确认分已冲正')
+})
+
+test('宿舍红线：写「楼下」或只写楼栋房号都不能绕过', () => {
+  const blocked: [string, string][] = [
+    ['竹园 3 号楼 412 楼下交接点', '楼下 + 房号'],
+    ['竹园 3 号楼 412', '只写楼栋房号'],
+    ['梅园 7 号楼 · 楼下 412', '女生宿舍楼下 + 房号']
+  ]
+  blocked.forEach(([address, label]) => {
+    const v = validateOrderDraft(draft({ dropoff: { address } }), BASE)
+    eq(v.ok, false, `${label} 应被拦截`)
+    assert(v.errors.some((e) => e.message.includes('红线')), `${label} 应给红线文案`)
+  })
+  const female = validateOrderDraft(
+    draft({
+      type: 'deliver',
+      desc: '一本书',
+      pickup: { address: '图书馆服务台' },
+      dropoff: { address: '梅园 7 号楼 · 女生宿舍 412' }
+    }),
+    BASE
+  )
+  eq(female.ok, false, '女生宿舍房号应被拦截')
+  assert(female.errors.some((e) => e.message.includes('女生宿舍')), '女生宿舍文案')
+  eq(
+    validateOrderDraft(draft({ dropoff: { address: '竹园 3 号楼 · 楼下交接点' } }), BASE).ok,
+    true,
+    '合法楼下地址应通过'
+  )
+  eq(hasRoomNumber('竹园 3 号楼 412'), true, '房号识别')
+  eq(hasRoomNumber('竹园 3 号楼 · 楼下交接点'), false, '楼栋号不算房号')
+})
+
+test('疑似恶意评价先挂起不计分，被评方可申诉（成立撤销 / 驳回补扣）', () => {
+  const m = delivered()
+  const c = confirmOrder(m.state, { orderId: m.order.id, posterId: 'p1', now: BASE + 60000 })
+  assert(c.ok, '确认收货')
+  if (!c.ok) return
+  const before = getScore(c.data.state.credit, 'r1', 'runner')
+  const res = rateOrder(c.data.state, {
+    orderId: m.order.id,
+    by: 'poster',
+    stars: 1,
+    tags: [],
+    comment: '差',
+    now: BASE + 120000
+  })
+  assert(res.ok, '评价提交')
+  if (!res.ok) return
+  eq(res.data.ratingHeld, true, '疑似恶意评价应挂起')
+  eq(res.data.targetDelta, 0, '挂起期间不计分')
+  eq(getScore(res.data.state.credit, 'r1', 'runner'), before, '分值不变')
+  const held = res.data.order.ratingHold
+  assert(!!held && held.status === 'HELD', '应生成挂起记录')
+  eq(
+    res.data.state.credit.ledger.filter((e) => e.orderId === m.order.id && e.event === 'review_bad')
+      .length,
+    0,
+    '不应写差评扣分流水'
+  )
+  const eligible = checkAppealEligibility(res.data.state, m.order.id, 'runner', BASE + 180000)
+  eq(eligible.ok, true, '被评方可申诉')
+  const appeal = openAppeal(res.data.state, {
+    orderId: m.order.id,
+    role: 'runner',
+    reasonCode: 'other',
+    reasonText: '发单方只写了一个字，明显是恶意差评，请求撤销处理',
+    evidence: [{ kind: 'chat', note: '聊天记录（模拟）' }],
+    now: BASE + 200000
+  })
+  assert(appeal.ok, `申诉失败：${appeal.ok ? '' : appeal.message}`)
+  if (!appeal.ok) return
+  eq(appeal.data.appeal.kind, 'rating', '申诉类型为评价申诉')
+  const resolved = resolveAppeal(res.data.state, {
+    appealId: appeal.data.appeal.id,
+    upheld: true,
+    resolution: '评价内容与订单事实不符，撤销',
+    now: BASE + 220000
+  })
+  assert(resolved.ok, '申诉处理')
+  if (!resolved.ok) return
+  const order = resolved.data.state.orders.find((o) => o.id === m.order.id) as ErrandOrder
+  eq(order.ratingHold?.status, 'REVOKED', '差评撤销')
+  eq(getScore(resolved.data.state.credit, 'r1', 'runner'), before, '仍不计分')
+
+  // 平台复核认定差评有效 → 补扣 −2
+  const m2 = delivered()
+  const c2 = confirmOrder(m2.state, { orderId: m2.order.id, posterId: 'p1', now: BASE + 60000 })
+  assert(c2.ok, '确认收货 2')
+  if (!c2.ok) return
+  const afterConfirm = getScore(c2.data.state.credit, 'r1', 'runner')
+  const r2 = rateOrder(c2.data.state, {
+    orderId: m2.order.id,
+    by: 'poster',
+    stars: 2,
+    tags: [],
+    comment: '差',
+    now: BASE + 120000
+  })
+  assert(r2.ok, '评价 2')
+  if (!r2.ok) return
+  const confirmed = resolveRatingHold(r2.data.state, {
+    orderId: m2.order.id,
+    malicious: false,
+    note: '有送达照片与聊天记录支撑，判定差评有效',
+    now: BASE + 200000
+  })
+  assert(confirmed.ok, '复核处理')
+  if (!confirmed.ok) return
+  eq(confirmed.data.order.ratingHold?.status, 'CONFIRMED', '差评有效')
+  eq(getScore(confirmed.data.state.credit, 'r1', 'runner'), afterConfirm - 2, '补扣 2 分')
+})
+
+test('双身份账号模型：同一账号两套分，不跨账号并排', () => {
+  const { state } = buildMockErrandState(BASE)
+  assert(!state.credit.users.p1 && !state.credit.users.r1, '不应再存在 p1 / r1 这类单身份账号')
+  Object.keys(state.credit.users).forEach((id) => {
+    const u = state.credit.users[id]
+    assert(
+      typeof u.poster === 'number' && typeof u.runner === 'number',
+      `${id} 应同时持有发单方与跑腿员两套分`
+    )
+  })
+  eq(getScore(state.credit, 'u1', 'poster'), 94, 'u1 发单方分')
+  eq(getScore(state.credit, 'u1', 'runner'), 92, 'u1 跑腿员分')
+  const myPosterOrders = ordersOfPoster(state.orders, 'u1')
+  const myRunnerOrders = ordersOfRunner(state.orders, 'u1')
+  assert(myPosterOrders.length > 0, '应有我发布的订单')
+  assert(myRunnerOrders.length > 0, '应有我接的订单')
+  assert(
+    myPosterOrders.every((o) => o.posterId === 'u1'),
+    '发单方订单只属于当前账号'
+  )
+  assert(
+    myRunnerOrders.every((o) => o.runnerId === 'u1'),
+    '跑腿订单只属于当前账号'
+  )
+})
+
+test('5 星好评加 2 分可演示，且当日额度未被种子占满', () => {
+  const { state } = buildMockErrandState(BASE)
+  const todayRunner = state.credit.ledger.filter(
+    (e) =>
+      e.userId === 'u1' &&
+      e.role === 'runner' &&
+      e.appliedDelta > 0 &&
+      new Date(e.createdAt).toDateString() === new Date(BASE).toDateString()
+  )
+  eq(todayRunner.length, 0, '演示账号当日不应有种子加分')
+  const m = delivered()
+  const c = confirmOrder(m.state, { orderId: m.order.id, posterId: 'p1', now: BASE + 60000 })
+  assert(c.ok, '确认收货')
+  if (!c.ok) return
+  eq(
+    getScore(c.data.state.credit, 'r1', 'runner'),
+    INITIAL_CREDIT + 3,
+    '完成一单 +3（完成 +2、准时 +1）'
+  )
+  const rated = rateOrder(c.data.state, {
+    orderId: m.order.id,
+    by: 'poster',
+    stars: 5,
+    tags: ['准时'],
+    comment: '很快很稳',
+    now: BASE + 120000
+  })
+  assert(rated.ok, '5 星评价')
+  if (!rated.ok) return
+  eq(rated.data.targetDelta, 2, '5 星好评 +2')
+  assert(!rated.message.includes('+0'), `提示不应为 +0：${rated.message}`)
 })
 
 // 汇总输出
