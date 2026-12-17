@@ -32,10 +32,17 @@ export default function Index() {
   const [shortfall, setShortfall] = useState<AcceptCreditCheck | null>(null)
 
   useEffect(() => {
+    // 旧版 p1/r1 演示缓存自动迁移为双身份账号数据
+    if (!state.credit.users[defaultRunner.id]) {
+      errandActions.resetDemo()
+      showToast('已切换到双身份演示数据（u1 林同学）', 'normal')
+      return
+    }
     const res = errandActions.autoConfirm(Date.now())
     if (res.ok && res.data.confirmed.length) {
       showToast(`已自动确认 ${res.data.confirmed.length} 单（送达满 24 小时）`, 'success')
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const posterScore = getScore(state.credit, defaultPoster.id, 'poster')
@@ -281,17 +288,17 @@ export default function Index() {
           {role === 'poster' && posterTab === 'mine' ? (
             <View>
               <View className="mine-head">
-                <View className="avatar">林</View>
+                <View className="avatar">{defaultPoster.name.slice(0, 1)}</View>
                 <View className="grow">
                   <Text className="mine-head__name">{defaultPoster.name}</Text>
-                  <Text className="mine-head__sub">发单方 / 跑腿员双身份 · 两套信用分独立</Text>
+                  <Text className="mine-head__sub">当前身份：发单方 · 只展示本身份信用分与流水</Text>
                 </View>
               </View>
               <CreditPanel
-                credit={state.credit}
-                posterUser={{ id: defaultPoster.id, name: defaultPoster.name }}
-                runnerUser={{ id: defaultRunner.id, name: defaultRunner.name }}
-                defaultRole="poster"
+                state={state}
+                userId={defaultPoster.id}
+                role="poster"
+                name={defaultPoster.name}
               />
             </View>
           ) : null}
@@ -345,6 +352,8 @@ export default function Index() {
                           >
                             信用不足
                           </View>
+                        ) : item.order.posterId === defaultRunner.id ? (
+                          <View className="btn btn--sm btn--disabled">自己的单</View>
                         ) : overdue ? (
                           <View className="btn btn--sm btn--disabled">已超时</View>
                         ) : (
@@ -444,17 +453,17 @@ export default function Index() {
           {role === 'runner' && runnerTab === 'mine' ? (
             <View>
               <View className="mine-head">
-                <View className="avatar avatar--1">许</View>
+                <View className="avatar avatar--1">{defaultRunner.name.slice(0, 1)}</View>
                 <View className="grow">
                   <Text className="mine-head__name">{defaultRunner.name}</Text>
-                  <Text className="mine-head__sub">跑腿员 / 发单方双身份 · 两套信用分独立</Text>
+                  <Text className="mine-head__sub">当前身份：跑腿员 · 只展示本身份信用分与流水</Text>
                 </View>
               </View>
               <CreditPanel
-                credit={state.credit}
-                posterUser={{ id: defaultPoster.id, name: defaultPoster.name }}
-                runnerUser={{ id: defaultRunner.id, name: defaultRunner.name }}
-                defaultRole="runner"
+                state={state}
+                userId={defaultRunner.id}
+                role="runner"
+                name={defaultRunner.name}
               />
             </View>
           ) : null}

@@ -220,6 +220,56 @@
   color: #b4bdcb;
 }
 
+.ledger-appeal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.appeal-pill {
+  padding: 2px 7px;
+  border-radius: 7px;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.appeal-pill--pending {
+  color: #a8680a;
+  background-color: #fff4e0;
+}
+
+.appeal-pill--upheld {
+  color: #0e8f6b;
+  background-color: rgba(14, 143, 107, 0.1);
+}
+
+.appeal-pill--rejected {
+  color: #a52a3d;
+  background-color: #fdecee;
+}
+
+.ledger-appeal__link {
+  font-size: 9.5px;
+  color: #2b5ce6;
+}
+
+.ledger-appeal__action {
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #2b5ce6;
+  background-color: rgba(43, 92, 230, 0.08);
+  border: 1px solid rgba(43, 92, 230, 0.25);
+}
+
+.ledger-appeal__deadline {
+  font-size: 9px;
+  color: #a3adbd;
+}
+
 .credit-empty {
   padding: 18px 6px;
   text-align: center;

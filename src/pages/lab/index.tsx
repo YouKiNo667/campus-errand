@@ -74,28 +74,39 @@ export default function Lab() {
     const revision = order.revision
     const first = errandActions.acceptOrder({
       orderId: order.id,
-      runnerId: defaultRunner.id,
+      runnerId: 'u2',
       expectedRevision: revision,
-      idempotencyKey: `lab:${order.id}:${defaultRunner.id}`
+      idempotencyKey: `lab:${order.id}:u2`
     })
     const second = errandActions.acceptOrder({
       orderId: order.id,
-      runnerId: 'r2',
-      runnerName: '陈可',
-      idempotencyKey: `lab:${order.id}:r2`
+      runnerId: 'u3',
+      idempotencyKey: `lab:${order.id}:u3`
     })
     setConcurrency([
-      `① ${defaultRunner.name} 抢单：${first.ok ? '成功' : `失败（${first.code}）`} · ${first.message}`,
+      `① 高同学 抢单：${first.ok ? '成功' : `失败（${first.code}）`} · ${first.message}`,
       `② 陈可 抢同一单：${second.ok ? '成功' : `失败（${second.code}）`} · ${second.message}`
     ])
   }
 
   const runRepeat = () => {
-    if (!pending.length) {
+    const created = errandActions.publishOrder({
+      type: 'deliver',
+      title: '重复接单演示单',
+      desc: '场景实验室生成，用于演示幂等接单',
+      pickup: { address: '图书馆 1F 服务台', note: '演示件' },
+      dropoff: { address: '竹园 3 号楼 · 楼下交接点' },
+      bounty: 5,
+      deadlineMinutes: 60,
+      creditRequirement: 0,
+      posterId: 'u4',
+      posterName: '赵子昂'
+    })
+    const order = created.ok ? created.data.order : pending[0]
+    if (!order) {
       setConcurrency(['暂无可接订单，请先重置演示数据'])
       return
     }
-    const order = pending[0]
     const key = `lab_repeat:${order.id}:${defaultRunner.id}`
     const first = errandActions.acceptOrder({
       orderId: order.id,
@@ -112,6 +123,51 @@ export default function Lab() {
       `① 首次接单：${first.ok ? '成功' : `失败（${first.code}）`} · ${first.message}`,
       `② 重复提交（同幂等键）：${second.ok ? '幂等返回' : `失败（${second.code}）`} · ${second.message}`
     ])
+  }
+
+  const runHeldRating = () => {
+    const now = Date.now()
+    const created = errandActions.publishOrder(
+      {
+        type: 'deliver',
+        title: '疑似差评申诉演示单',
+        desc: '用于演示评价挂起与申诉',
+        pickup: { address: '图书馆 1F 服务台', note: '演示文件' },
+        dropoff: { address: '竹园 3 号楼 · 楼下交接点' },
+        bounty: 5,
+        deadlineMinutes: 90,
+        creditRequirement: 0,
+        posterId: 'u2',
+        posterName: '高同学'
+      },
+      now
+    )
+    if (!created.ok) {
+      showToast(created.message, 'danger')
+      return
+    }
+    const orderId = created.data.order.id
+    errandActions.acceptOrder({ orderId, runnerId: defaultRunner.id, now: now + 1000 })
+    errandActions.pickOrder(orderId, defaultRunner.id, now + 2000)
+    errandActions.startDelivery(orderId, defaultRunner.id, now + 3000)
+    errandActions.markDelivered(orderId, { note: '送达照片（演示占位）' }, defaultRunner.id, now + 4000)
+    errandActions.confirmOrder(orderId, 'u2', now + 5000)
+    const rated = errandActions.rateOrder({
+      orderId,
+      by: 'poster',
+      stars: 1,
+      tags: [],
+      comment: '差',
+      now: now + 6000
+    })
+    setAutoText(
+      rated.ok && rated.data.ratingHeld
+        ? `已生成待申诉疑似差评：${created.data.order.no}（跑腿员视角在我-信用记录可申诉）`
+        : rated.ok
+        ? '评价未触发挂起，请重试'
+        : rated.message
+    )
+    showToast(rated.ok && rated.data.ratingHeld ? '疑似差评已挂起，等待被评方申诉' : '生成失败', rated.ok ? 'success' : 'danger')
   }
 
   const runAutoConfirm = () => {
@@ -222,6 +278,20 @@ export default function Lab() {
               </View>
             </View>
             {autoText ? <View className="lab-output">{autoText}</View> : null}
+          </View>
+
+          <View className="lab-card">
+            <Text className="lab-card__title">疑似恶意评价演示</Text>
+            <Text className="lab-card__desc">
+              自动走完一单并提交 1 星无标签短评，触发「评价挂起」；被评方（跑腿员）可在订单详情或
+              我的-信用记录对这笔流水申诉。
+            </Text>
+            <View className="lab-actions">
+              <View className="btn btn--sm btn--ghost" onClick={runHeldRating}>
+                生成待申诉疑似差评
+              </View>
+            </View>
+            {autoText && autoText.includes('疑似差评') ? <View className="lab-output">{autoText}</View> : null}
           </View>
 
           <View className="lab-card">

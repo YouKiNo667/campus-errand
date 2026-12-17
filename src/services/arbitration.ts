@@ -194,9 +194,16 @@ export const verdictToText = (verdict: ArbitrationVerdict) =>
 
 /** 申诉窗口截止时间：取消发生时间或送达时间 + 24h */
 export const appealDeadlineOf = (order: ErrandOrder): number | undefined => {
-  const at = order.cancelledAt || order.deliveredAt
+  const at =
+    order.stage === 'DONE'
+      ? order.completedAt || order.confirmedAt
+      : order.cancelledAt || order.deliveredAt
   return at === undefined ? undefined : at + APPEAL_WINDOW_HOURS * 3600000
 }
+
+/** 疑似恶意评价的申诉截止时间（挂起后 24h 内） */
+export const ratingHoldDeadlineOf = (order: ErrandOrder): number | undefined =>
+  order.ratingHold ? order.ratingHold.createdAt + APPEAL_WINDOW_HOURS * 3600000 : undefined
 
 export interface AppealEligibility {
   ok: boolean
@@ -220,14 +227,6 @@ export const checkAppealEligibility = (
   if (!expectedUserId || (userId !== undefined && userId !== expectedUserId)) {
     return { ok: false, code: 'NOT_PARTICIPANT', message: '你不是该订单的参与方，无法申诉' }
   }
-  const appealable = order.stage === 'CANCELLED' || (order.stage === 'CONFIRMING' && !!order.anomaly)
-  if (!appealable) {
-    return {
-      ok: false,
-      code: 'APPEAL_NOT_ALLOWED',
-      message: '当前订单不可申诉（仅已取消或未收到争议的订单可申诉）'
-    }
-  }
   if (state.appeals.some((a) => a.orderId === orderId && a.role === role)) {
     return {
       ok: false,
@@ -235,7 +234,23 @@ export const checkAppealEligibility = (
       message: '该订单你已申诉过，仅可申诉 1 次'
     }
   }
-  const deadline = appealDeadlineOf(order)
+
+  // 疑似恶意评价：被评方可在挂起后 24h 内申诉（含已完成订单）
+  const hold = order.ratingHold
+  const ratingAppeal = !!hold && hold.status === 'HELD' && hold.targetRole === role
+  const deadline = ratingAppeal ? ratingHoldDeadlineOf(order) : appealDeadlineOf(order)
+  const appealable =
+    ratingAppeal ||
+    order.stage === 'CANCELLED' ||
+    (order.stage === 'CONFIRMING' && !!order.anomaly) ||
+    order.stage === 'DONE'
+  if (!appealable) {
+    return {
+      ok: false,
+      code: 'APPEAL_NOT_ALLOWED',
+      message: '当前订单不可申诉（仅已取消、未收到争议或已完成 24 小时内的订单可申诉）'
+    }
+  }
   if (deadline === undefined) {
     return { ok: false, code: 'APPEAL_NOT_ALLOWED', message: '缺少申诉起算时间' }
   }
@@ -249,7 +264,9 @@ export const checkAppealEligibility = (
   }
   return {
     ok: true,
-    message: `可在 ${fmt(deadline)} 前申诉 1 次`,
+    message: ratingAppeal
+      ? `可在 ${fmt(deadline)} 前对疑似恶意评价申诉 1 次`
+      : `可在 ${fmt(deadline)} 前申诉 1 次`,
     deadlineAt: deadline,
     remainingMinutes: Math.max(0, Math.round((deadline - now) / 60000))
   }
@@ -309,14 +326,19 @@ export const openAppeal = (
 
   const order = state.orders.find((o) => o.id === input.orderId) as ErrandOrder
   const role: CreditRole = input.role
-  const ledgerIds =
-    order.cancellation && order.cancellation.ledgerIds.length
-      ? order.cancellation.ledgerIds
-      : state.credit.ledger
-          .filter((e) => e.orderId === order.id && e.role === role && e.appliedDelta !== 0)
-          .map((e) => e.id)
+  const hold = order.ratingHold
+  const isRatingAppeal = !!hold && hold.status === 'HELD' && hold.targetRole === role
+  const ledgerIds = isRatingAppeal
+    ? []
+    : order.cancellation && order.cancellation.ledgerIds.length
+    ? order.cancellation.ledgerIds
+    : state.credit.ledger
+        .filter((e) => e.orderId === order.id && e.role === role && e.appliedDelta !== 0)
+        .map((e) => e.id)
 
-  const deadline = appealDeadlineOf(order) as number
+  const deadline = isRatingAppeal
+    ? (ratingHoldDeadlineOf(order) as number)
+    : (appealDeadlineOf(order) as number)
   const appeal: AppealRecord = {
     id: uid('ap'),
     orderId: order.id,
@@ -326,6 +348,7 @@ export const openAppeal = (
     reasonText: input.reasonText.trim(),
     evidence,
     status: 'PENDING',
+    kind: isRatingAppeal ? 'rating' : 'cancellation',
     ledgerIds,
     createdAt: input.now,
     deadlineAt: deadline
@@ -338,13 +361,18 @@ export const openAppeal = (
       id: uid('tl'),
       at: input.now,
       stage: order.stage,
-      title: '提交申诉',
+      title: isRatingAppeal ? '对疑似恶意评价提交申诉' : '提交申诉',
       actor: role === 'poster' ? order.posterName : order.runnerName || '跑腿员',
       detail: `${CANCEL_REASON_LABEL[appeal.reasonCode]} · 待平台判定`,
       tone: 'warn'
     }
   ]
-  return ok({ appeal, ledgerIds, state }, '申诉已提交，扣分先保持生效，判定成立后冲正')
+  return ok(
+    { appeal, ledgerIds, state },
+    isRatingAppeal
+      ? '申诉已提交，疑似恶意评价仍挂起，判定成立后撤销'
+      : '申诉已提交，扣分先保持生效，判定成立后冲正'
+  )
 }
 
 export interface ResolveAppealInput {
@@ -375,7 +403,37 @@ export const resolveAppeal = (
   if (!order) return fail('ORDER_NOT_FOUND', {}, { orderId: appeal.orderId })
 
   let reversed = 0
-  if (input.upheld) {
+  if (appeal.kind === 'rating') {
+    const hold = order.ratingHold
+    if (hold && hold.status === 'HELD') {
+      if (input.upheld) {
+        // 申诉成立 → 认定恶意差评，撤销、不计分
+        hold.status = 'REVOKED'
+      } else {
+        // 申诉驳回 → 差评有效，补扣 −2
+        hold.status = 'CONFIRMED'
+        const targetId = hold.targetRole === 'runner' ? order.runnerId : order.posterId
+        if (targetId) {
+          const event: CreditEvent =
+            hold.targetRole === 'runner' ? 'review_bad' : 'review_bad_poster'
+          const res = grantCredit(state.credit, {
+            userId: targetId,
+            userName: hold.targetRole === 'runner' ? order.runnerName : order.posterName,
+            role: hold.targetRole,
+            event,
+            orderId: order.id,
+            orderNo: order.no,
+            now: input.now,
+            note: input.resolution
+          })
+          if (res.ok) hold.ledgerIds = [...hold.ledgerIds, res.data.entry.id]
+        }
+      }
+      hold.resolvedAt = input.now
+      hold.note = input.resolution
+      order.ratingHold = hold
+    }
+  } else if (input.upheld) {
     appeal.ledgerIds.forEach((id) => {
       const result = reverseLedger(state.credit, {
         ledgerId: id,

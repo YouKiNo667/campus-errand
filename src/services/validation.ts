@@ -12,7 +12,8 @@ import {
   DEFAULT_CREDIT_REQUIREMENT,
   ERRAND_TYPES,
   ERRAND_TYPE_META,
-  NIGHT_CUTOFF_HOUR
+  NIGHT_CUTOFF_HOUR,
+  SUSPICIOUS_REVIEW
 } from './constants'
 import { fail, ok, type RuleErrorCode, type RuleResult } from './codes'
 import { EXPRESS_DORM_WORDS, FEMALE_DORM_WORDS } from '../constants'
@@ -106,8 +107,31 @@ export const isVagueAddress = (address: string) => {
   return vagueWords.some((w) => a.includes(w))
 }
 
-const dormLike = (addr: string) => /宿舍|寝室|公寓/.test(addr)
+const dormLike = (addr: string) => /宿舍|寝室|公寓|\d{1,2}\s*[号楼栋]/.test(addr)
 const downstairs = (addr: string) => /楼下|自提点|门口|门卫|门厅|前台/.test(addr)
+
+/**
+ * 是否写了具体房号（女生宿舍 / 外卖上楼红线的关键开关）：
+ * 「竹园 3 号楼 412」「梅园 7 号楼 · 女生宿舍 412」「实验楼 A 区 402」都算房号；
+ * 「竹园 3 号楼 · 楼下交接点」不算（3 号楼属于楼栋号，不是房号）。
+ */
+export const hasRoomNumber = (address: string) => {
+  const addr = address || ''
+  // 先剔除「N 号楼 / N 栋」这类楼栋号（只认 1—2 位且不是更长数字的一部分），
+  // 再看是否还有 3—4 位房号
+  const rest = addr.replace(/(?<!\d)\d{1,2}\s*[号楼栋]/g, '')
+  if (/\d{3,4}/.test(rest)) return true
+  // 4 层 402 / 4 楼 402 这类楼层 + 房号写法
+  if (/\d{1,2}\s*[层楼]\s*[A-Za-z]?\d{1,4}/.test(addr)) return true
+  // A402 这类房间号
+  return /[A-Za-z]\s*\d{3,4}/.test(addr)
+}
+
+/** 疑似恶意评价：≤2 星 + 无标签 + 文字不足 8 字（与旧 utils/rules 口径一致） */
+export const isSuspiciousRating = (stars: number, tags: string[], comment: string) =>
+  stars <= SUSPICIOUS_REVIEW.maxStars &&
+  (!SUSPICIOUS_REVIEW.requireEmptyTags || (tags || []).length === 0) &&
+  (comment || '').trim().length < SUSPICIOUS_REVIEW.minCommentLength
 
 /** 发布校验：返回全部字段错误 + 不阻断的风险提示 */
 export const validateOrderDraft = (input: PublishOrderInput, now: number): DraftValidation => {
@@ -206,17 +230,25 @@ export const validateOrderDraft = (input: PublishOrderInput, now: number): Draft
   }
 
   const addr = `${input.dropoff?.address || ''}`
-  if (FEMALE_DORM_WORDS.some((w) => addr.includes(w)) && !downstairs(addr)) {
-    push('dropoff', 'FIELD_REQUIRED', '红线：跑腿员不得进入女生宿舍，请改为「楼下交接点」')
-  }
+  const roomNumber = hasRoomNumber(addr)
   const text = `${input.title || ''} ${input.desc || ''}`
-  if (
-    type === 'takeout' &&
-    EXPRESS_DORM_WORDS.some((w) => text.includes(w)) &&
-    dormLike(addr) &&
-    !downstairs(addr)
-  ) {
-    push('dropoff', 'FIELD_REQUIRED', '红线：外卖不进宿舍楼，只能送到楼下或自提点')
+  const takeoutLike = type === 'takeout' || EXPRESS_DORM_WORDS.some((w) => text.includes(w))
+
+  if (FEMALE_DORM_WORDS.some((w) => addr.includes(w)) && (roomNumber || !downstairs(addr))) {
+    push(
+      'dropoff',
+      'FIELD_REQUIRED',
+      '红线：跑腿员不得进入女生宿舍，请只写到「楼下交接点」，不要填写楼栋房号'
+    )
+  }
+  if (takeoutLike && dormLike(addr) && (roomNumber || !downstairs(addr))) {
+    push(
+      'dropoff',
+      'FIELD_REQUIRED',
+      roomNumber
+        ? '红线：外卖不进宿舍楼，请删除房号，只写到楼栋楼下或自提点'
+        : '红线：外卖不进宿舍楼，只能送到楼下或自提点'
+    )
   }
 
   if (input.bounty <= 4) {

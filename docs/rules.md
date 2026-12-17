@@ -45,6 +45,15 @@
 
 旧状态映射：`PENDING→OPEN`、`DELIVERED→CONFIRMING`、`COMPLETED→DONE`、`ABNORMAL→CANCELLED`（并挂 `anomaly.pending=true` 待复核）。
 
+### 1.1 地址红线（QA 回归：楼下 / 房号不能绕过）
+
+`validateOrderDraft` 用 `hasRoomNumber(address)` 识别具体房号：
+
+- 先剔除「1—2 位数字 + 号楼 / 栋」这类楼栋号（且该数字不能是更长数字的一部分），剩余出现 3—4 位数字即判定为房号；另识别「4 层 402」「A402」写法。
+- **女生宿舍单**：地址命中女生宿舍关键词，且（有房号 **或** 未写楼下交接）→ 拦截，文案「红线：跑腿员不得进入女生宿舍，请只写到「楼下交接点」，不要填写楼栋房号」。
+- **外卖单**（`takeout`，或标题/说明含外卖类关键词）：地址含宿舍 / 寝室 / 公寓 / 楼栋，且（有房号 **或** 未写楼下交接）→ 拦截；有房号时文案「红线：外卖不进宿舍楼，请删除房号，只写到楼栋楼下或自提点」。
+- 判定顺序：**房号优先**，写「楼下」但保留房号同样拦截；「竹园 3 号楼 · 楼下交接点」这类无房号地址放行。
+
 ---
 
 ## 2. 状态机（显式转移表）
@@ -106,6 +115,7 @@
 ### 2.4 24 小时自动确认
 
 - 倒计时截止 = `deliveredAt + 24h`；判定 `now >= deadline` 才触发（差 1 分钟不触发）。
+- **跳过条件（QA 阻断修复）**：`anomaly.pending = true`、存在 `PENDING` 申诉、或评价挂起中的订单一律不自动确认，也不结算 `order_done` / `on_time_bonus`；订单保持 `CONFIRMING` 等待人工确认或仲裁。
 - 自动确认后 `autoConfirmed = true`，**不发**发单方「主动确认 +1」，跑腿员照常结算完成分。
 
 ---
@@ -168,10 +178,11 @@
 
 ### 3.5 申诉最小闭环（R-11）
 
-- 入口条件：订单 `CANCELLED`，或 `CONFIRMING` 且存在未决异常；事件发生后 24h 内；同一订单同一身份仅 1 次。
+- 入口条件：订单 `CANCELLED`、`CONFIRMING` 且有未决异常、**或 `DONE` 且完成未满 24h**（QA 回归：已完成订单仍需可申诉）；同一订单同一身份仅 1 次。
 - 提交内容：原因 code + 文字 ≥15 字 + 图片 1–3 张。
 - 状态机：`PENDING → UPHELD（冲正）/ REJECTED（维持）`。
 - 提交后扣分立即生效，流水 `status = pending_appeal`；成立后写 `appeal_reversal` 冲正流水（`delta = +原值`），原流水保留并标 `reversed`；驳回则恢复 `effective`。
+- 疑似恶意评价的申诉见 §4.6（`kind = 'rating'`）。
 
 ---
 
@@ -188,8 +199,8 @@
 
 | 事件 | 条件 | 变动 |
 | --- | --- | --- |
-| `order_done` | 确认收货 / 24h 自动确认 | +2 |
-| `review_good` | 被评 4–5 星 | +1 |
+| `order_done` | 确认收货 / 24h 自动确认（争议中跳过） | +2 |
+| `review_good` | 被评 4–5 星 | +2（演示调参；附录 B 原为 +1，待 PM 确认） |
 | `on_time_bonus` | `deliveredAt ≤ promisedDeliverAt` | +1 |
 | `late_done` | 超时但最终完成 | −1 |
 | `review_bad` | 被评 1–2 星 | −2 |
@@ -200,6 +211,7 @@
 | `damage_confirmed` | 判责：损坏且证据成立（A.2-4） | −3 |
 | `no_fault_cancel` | 无责取消 | 0 |
 | `review_given` | 主动评价发单方 | 0 |
+| `review_held` | 疑似恶意评价挂起（待申诉） | 0 |
 
 ### 4.3 发单方事件表
 
@@ -230,6 +242,23 @@
 - 只对**正向**变动限流；扣分不设日上限。
 - 触顶时流水 `delta` 记录请求值、`appliedDelta=0`、`capped=true`，前端提示「今日加分已达上限」。
 - 钳制时 `appliedDelta` 记录实际生效值，`clamped=true`，保证对账成立。
+- 演示种子：mock 的历史完成单全部落在「今天之前」，当日额度 0 占用，保证现场完成一单（+3）与 5 星好评（+2）不会被上限吞掉。
+
+### 4.6 疑似恶意评价挂起（R-10 防刷）
+
+- 判定 `isSuspiciousRating(stars, tags, comment)`：**≤2 星 + 无标签 + 说明不足 8 字**。
+- 命中后**不写扣分流水**，改记 `review_held`（0 分，待申诉），订单挂 `ratingHold { status: 'HELD' }`，返回 `ratingHeld=true` 与文案「疑似恶意评价已挂起不计分，被评方可在 24 小时内申诉」。
+- 申诉入口：被评方（`ratingHold.targetRole`）在挂起后 24h 内可申诉 1 次，`AppealRecord.kind='rating'`。
+- 处置（`resolveAppeal` 或 `resolveRatingHold`）：
+  - 申诉成立 / 认定恶意 → `REVOKED`，差评撤销、始终不计分；
+  - 申诉驳回 / 确认差评有效 → `CONFIRMED`，补扣 `review_bad`（跑腿员）或 `review_bad_poster`（发单方）−2。
+- 恶意差评**不追罚评价方**（附录 B 无对应事件），只记录判定结果。
+
+### 4.7 账号模型（QA 回归：双身份不串号）
+
+- **一个账号同时持有发单方与跑腿员两套分**：`credit.users[userId] = { poster, runner }`，两种身份的订单分别以 `posterId / runnerId` 指向同一 `userId`。
+- 页面只允许传入当前登录账号 `userId`，并按当前身份读取 `credits / creditHistory`；不得把其他账号的分并排展示。
+- mock 账号：`u1 林同学 / u2 高同学 / u3 陈可 / u4 赵子昂`，默认演示账号 `u1`（发单 94、跑腿 92），不再存在 `p1 / r1` 这类单身份账号。
 
 ---
 
@@ -291,9 +320,10 @@
 | `startDelivery(state, { orderId, runnerId, now })` | — | `{ state, order }` | 同上 |
 | `markDelivered(state, { orderId, runnerId, now, evidence? })` | 送达照片必填 | `{ state, order }` | `EVIDENCE_REQUIRED` `ILLEGAL_TRANSITION` |
 | `confirmOrder(state, { orderId, posterId, now })` | — | `{ state, order, ledgerIds }` | `NOT_PARTICIPANT` `CONFIRM_NOT_ALLOWED` `ANOMALY_PENDING` |
-| `autoConfirmDue(state, now)` | — | `{ state, confirmed[], ledgerIds[] }` | 无（幂等） |
+| `autoConfirmDue(state, now)` | — | `{ state, confirmed[], ledgerIds[] }` | 无（幂等；跳过争议中 / 申诉中 / 评价挂起订单） |
 | `cancelOrder(state, input)` | `CancelOrderInput` | `{ state, order, decision, record }` | `CANCEL_NOT_ALLOWED` `CANCEL_REASON_INVALID` `EVIDENCE_REQUIRED` `TERMINAL_STATE` |
-| `rateOrder(state, { orderId, by, stars, tags?, comment?, now })` | — | `{ state, order, targetDelta, selfDelta }` | `RATING_NOT_ALLOWED` `ALREADY_RATED` `NOT_PARTICIPANT` |
+| `rateOrder(state, { orderId, by, stars, tags?, comment?, now })` | — | `{ state, order, targetDelta, selfDelta, ratingHeld }` | `RATING_NOT_ALLOWED` `ALREADY_RATED` `NOT_PARTICIPANT` |
+| `resolveRatingHold(state, { orderId, malicious, note, now })` | 平台复核疑似评价 | `{ state, order, ledgerIds }` | `ORDER_NOT_FOUND` `APPEAL_NOT_PENDING` |
 | `raiseAnomaly(state, { orderId, by, kind, claim, evidence?, now })` | — | `{ state, order }` | `EVIDENCE_REQUIRED` `ANOMALY_PENDING` `CANCEL_NOT_ALLOWED` |
 | `resolveAnomaly(state, { orderId, responsible, reason, note, now, compensation? })` | 仲裁入口 | `{ state, order, verdict, record? }` | `ORDER_NOT_FOUND` `ILLEGAL_TRANSITION` |
 | `setCreditRequirement(state, { orderId, posterId, value, now })` | — | `{ state, order }` | `CREDIT_REQUIREMENT_LOCKED` `CREDIT_REQUIREMENT_INVALID` `NOT_PARTICIPANT` |
@@ -303,6 +333,8 @@
 | 函数 | 返回 |
 | --- | --- |
 | `validateOrderDraft(input, now)` | `{ ok, errors: [{ field, code, message }], flags: string[], normalized: { type, promisedDeliverAt, creditRequirement } }` |
+| `hasRoomNumber(address)` | 是否写了具体房号（宿舍红线判定） |
+| `isSuspiciousRating(stars, tags, comment)` | 疑似恶意评价判定 |
 | `validateCreditRequirement(value?)` | `RuleResult<number>`，缺省 80 |
 | `computePromisedDeliverAt(input, now)` | `RuleResult<number>` 时间戳 |
 | `checkRunnerCredit(order, score)` | `{ ok, code?, message, requirement, current, shortfall, hint? }` |
@@ -330,7 +362,8 @@
 | `checkCancelEvidence(stage, evidence, text)` | `{ ok, message?, requirement }` |
 | `arbitrate(input)` | `{ verdict, events, orderOutcome }` 三段式仲裁 |
 | `verdictToText(verdict)` | 三段式文本 |
-| `checkAppealEligibility(state, orderId, role, now, userId?)` | `{ ok, message, deadlineAt, remainingMinutes }` |
+| `checkAppealEligibility(state, orderId, role, now, userId?)` | `{ ok, message, deadlineAt, remainingMinutes }`，支持已完成 24h 内与疑似评价挂起申诉 |
+| `ratingHoldDeadlineOf(order)` | 疑似评价申诉截止时间 |
 | `openAppeal(state, input)` | `RuleResult<{ appeal, ledgerIds, state }>` |
 | `resolveAppeal(state, { appealId, upheld, resolution, now })` | `RuleResult<{ appeal, reversed, scoreAfter, state }>` |
 | `APPEAL_STATUS_LABEL` | 申诉中 / 已冲正 / 申诉驳回 |
@@ -364,10 +397,10 @@ import { useErrandState, errandActions, errandHelpers } from '../../store/errand
 | --- | --- |
 | `useErrandState()` | React hook，订阅新数据层（独立 storage key `campus_errand_rules_v3`） |
 | `getErrandState()` / `subscribeErrand(fn)` | 非 hook 用法 |
-| `errandActions.publishOrder / acceptOrder / pickOrder / startDelivery / markDelivered / confirmOrder / autoConfirm / cancelOrder / rateOrder / raiseAnomaly / resolveAnomaly / submitAppeal / resolveAppeal / setCreditRequirement` | 包装领域函数并持久化，返回同一个 `RuleResult` |
+| `errandActions.publishOrder / acceptOrder / pickOrder / startDelivery / markDelivered / confirmOrder / autoConfirm / cancelOrder / rateOrder / raiseAnomaly / resolveAnomaly / submitAppeal / resolveAppeal / resolveRatingHold / setCreditRequirement` | 包装领域函数并持久化，返回同一个 `RuleResult` |
 | `errandActions.importLegacy(legacy, now)` | 导入旧 store 状态并完成类型迁移，返回迁移报告 |
 | `errandActions.resetDemo()` / `clearOrders()` | 重置演示数据 / 清空订单保留信用 |
-| `errandHelpers.posterSections / runnerSections / hall / credits / creditHistory / order` | 页面取数便捷函数 |
+| `errandHelpers.posterSections / runnerSections / hall / credits / creditHistory / account / accounts / order` | 页面取数便捷函数；`account(userId)` 只返回当前账号两套分 |
 
 ### 9.8 错误码与提示文案
 
@@ -397,7 +430,7 @@ import { useErrandState, errandActions, errandHelpers } from '../../store/errand
 | `EVIDENCE_REQUIRED` | 取件后取消需上传物品状态照片，并填写至少 10 字说明 |
 | `APPEAL_WINDOW_CLOSED` | 已超过 24 小时申诉时限，无法申诉 |
 | `APPEAL_ALREADY_SUBMITTED` | 该订单你已申诉过，仅可申诉 1 次 |
-| `APPEAL_NOT_ALLOWED` | 当前订单不可申诉（仅已取消或未收到争议的订单可申诉） |
+| `APPEAL_NOT_ALLOWED` | 当前订单不可申诉（仅已取消、未收到争议或已完成 24 小时内的订单可申诉） |
 | `APPEAL_NOT_PENDING` | 该申诉已处理，无法重复处理 |
 | `ALREADY_RATED` | 你已评价过该订单 |
 | `RATING_NOT_ALLOWED` | 订单未完成，暂不可评价 |
@@ -428,14 +461,16 @@ npx tsc --noEmit
 npm run build:h5
 ```
 
-### 10.2 覆盖范围（54 个用例）
+### 10.2 覆盖范围（60 个用例）
 
 金额上下限（3/100 边界、2/101 拒绝）、时限（15/1441、24h 与 22:00 冲突）、22:00 截单（21:00 / 21:50+30 / 22:30 / 06:59 / 07:00）、三类需求与 express 迁移、代买必填与代送必填、信用档位（0/80/85/90/95、88/105 拒绝）、门槛边界（95 可接 / 94 差 1 分）、发布与接单两侧校验、门槛锁定、完整状态链路、送达≠完成、非法转移（越级/越权/终态）、配送中取消拦截、24h 自动确认边界（差 1 分钟 / 满 24 小时）、重复确认、送达照片必填、并发接单与幂等、自接自单/超时/冻结/夜间拦截、取消规则 A.2-1～A.2-10（含 15 分钟宽限边界、损坏证据不足、7 日第 3 次叠加）、申诉（受理 / 冲正 / 超时 / 重复）、仲裁未收到 −10 与全额赔付、信用幂等、日上限（+6 / +4）、钳制（0 / 100）、双身份隔离、对账、互评只改被评方、分区归属与排序/折叠/占位、超时置顶、三段式仲裁字段、mock 数据自检。
+
+QA 复测回归新增：争议中不自动确认、已完成 24h 内可申诉并冲正、宿舍红线（楼下 + 房号 / 只写房号 / 女生宿舍房号）、疑似恶意评价挂起与申诉（成立撤销 / 驳回补扣）、5 星好评 +2 且当日额度未被种子占满、同账号双身份不跨号。
 
 ### 10.3 实测结果
 
 ```
-规则验证：54/54 通过
+规则验证：60/60 通过
 全部通过 ✅
 ```
 
@@ -449,3 +484,4 @@ npm run build:h5
 - 新数据层使用独立 storage key `campus_errand_rules_v3`，不会污染旧 demo 的 `campus_errand_state_v2`。
 - `src/types/index.ts` 仍保留旧类型枚举（含 `express` 等），仅供旧页面使用；**新数据层不读取、不产出旧类型**。
 - 迁移入口：`errandActions.importLegacy(legacyStateFromOldStore)`，可在「场景实验室」或一次性脚本中调用。
+- 账号模型：mock 账号 `u1~u4` 同时持有两套分，`defaultAccount = u1`；旧单身份账号（`p1` / `r1`）已移除，FE 取数须传当前登录 `userId`。

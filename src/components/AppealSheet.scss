@@ -1,0 +1,105 @@
+.appeal-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 4px;
+}
+
+.appeal-sheet__window {
+  padding: 11px 13px;
+  border-radius: 11px;
+  background-color: #f2f6ff;
+  border-left: 3px solid #2b5ce6;
+}
+
+.appeal-sheet__window-title {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1b54c8;
+}
+
+.appeal-sheet__window-text {
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: #46536b;
+}
+
+.appeal-sheet__window-sub {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  color: #8a97ac;
+}
+
+.appeal-sheet__label {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #16212f;
+}
+
+.appeal-sheet__check {
+  font-size: 10.5px;
+  color: #d22c42;
+}
+
+.appeal-sheet__check--ok {
+  color: #0e8f6b;
+}
+
+.appeal-photo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px dashed rgba(43, 92, 230, 0.35);
+  background-color: #ffffff;
+}
+
+.appeal-photo--on {
+  border-color: rgba(14, 143, 107, 0.5);
+  background-color: rgba(14, 143, 107, 0.06);
+}
+
+.appeal-photo__box {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  color: #2b5ce6;
+  background-color: rgba(43, 92, 230, 0.08);
+  flex-shrink: 0;
+}
+
+.appeal-photo--on .appeal-photo__box {
+  color: #0e8f6b;
+  background-color: rgba(14, 143, 107, 0.12);
+}
+
+.appeal-photo__title {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #16212f;
+}
+
+.appeal-photo__sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: #8a97ac;
+}
+
+.appeal-sheet__warn {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #a52a3d;
+}

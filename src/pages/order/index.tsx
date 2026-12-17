@@ -19,14 +19,23 @@ import {
 import { checkRunnerCredit, creditRequirementLabel } from '../../services/validation'
 import { getScore } from '../../services/credit'
 import { isOverdue, orderFlags, remainingMinutes } from '../../services/selectors'
+import { APPEAL_STATUS_LABEL, checkAppealEligibility } from '../../services/arbitration'
 import type { CancelOrderData } from '../../services/orders'
-import { useErrandState, errandActions, errandHelpers, defaultPoster, defaultRunner } from '../../store/errand'
+import {
+  useErrandState,
+  errandActions,
+  errandHelpers,
+  defaultAccount,
+  defaultPoster,
+  defaultRunner
+} from '../../store/errand'
 import { deadlineText, fmtClock, fmtDateTime, money } from '../../utils/format'
 import NavBar from '../../components/NavBar'
 import PageGate from '../../components/PageGate'
 import Sheet from '../../components/Sheet'
 import StatusProgress from '../../components/StatusProgress'
 import CancelSheet from '../../components/CancelSheet'
+import AppealSheet from '../../components/AppealSheet'
 import Toast from '../../components/Toast'
 import { StatusPill, TypeBadge } from '../../components/Common'
 import { loadUiRole, roleLabel, showToast, useNow, usePageGate } from '../../components/ui'
@@ -57,6 +66,7 @@ export default function OrderDetail() {
   const [cancelOpen, setCancelOpen] = useState(false)
   const [cancelResult, setCancelResult] = useState<CancelOrderData | null>(null)
   const [reportOpen, setReportOpen] = useState(false)
+  const [appealOpen, setAppealOpen] = useState(false)
   const [reportKind, setReportKind] = useState<AnomalyKind>('disputed')
   const [reportClaim, setReportClaim] = useState('')
   const [reportPhoto, setReportPhoto] = useState(false)
@@ -131,6 +141,26 @@ export default function OrderDetail() {
   const allowedKinds = ANOMALY_ORDER.filter((kind) => ANOMALY_STAGE_MAP[kind].includes(order.stage))
   const reportCheck = checkCancelEvidence(order.stage, reportEvidence, reportClaim)
   const reportReady = reportClaim.trim().length >= 6 && reportCheck.ok
+  const orderAppeals = state.appeals.filter((a) => a.orderId === order.id)
+  const appealEligibility = checkAppealEligibility(state, order.id, role, now, defaultAccount.id)
+  const hold = order.ratingHold
+  const autoConfirmBlocked =
+    order.stage === 'CONFIRMING' &&
+    (!!order.anomaly?.pending ||
+      hold?.status === 'HELD' ||
+      state.appeals.some((a) => a.orderId === order.id && a.status === 'PENDING'))
+  const showAppealCard =
+    orderAppeals.length > 0 || !!hold || appealEligibility.ok || order.stage === 'CANCELLED'
+
+  const resolveAppealDemo = (appealId: string, upheld: boolean) => {
+    const res = errandActions.resolveAppeal({
+      appealId,
+      upheld,
+      resolution: upheld ? '演示裁决：申诉成立，原判责冲正' : '演示裁决：申诉驳回，维持原判',
+      now: Date.now()
+    })
+    showToast(res.message, res.ok ? 'success' : 'danger')
+  }
 
   const toggleTag = (tag: string) => {
     setTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]))
@@ -317,7 +347,11 @@ export default function OrderDetail() {
                 实际送达比承诺时间晚 {order.lateMinutes} 分钟，将按规则 A 判责。
               </View>
             ) : null}
-            {order.stage === 'CONFIRMING' && flags.autoConfirmDeadline ? (
+            {order.stage === 'CONFIRMING' && autoConfirmBlocked ? (
+              <View className="inline-alert inline-alert--danger">
+                争议处理中，暂不自动确认；需等待异常判定或申诉处理完成。
+              </View>
+            ) : order.stage === 'CONFIRMING' && flags.autoConfirmDeadline ? (
               <View className="inline-alert">
                 送达 ≠ 完成：等待发单方确认收货；若不操作，将在{' '}
                 {fmtDateTime(flags.autoConfirmDeadline)} 自动确认（送达满 {AUTO_CONFIRM_HOURS} 小时）。
@@ -536,12 +570,123 @@ export default function OrderDetail() {
             </View>
           ) : null}
 
+          {showAppealCard ? (
+            <View className="detail-card appeal-card">
+              <View className="between">
+                <View className="section-title">申诉与复核</View>
+                <View className="pill appeal-card__pill">
+                  {orderAppeals.length
+                    ? `${orderAppeals.length} 次申诉`
+                    : hold?.status === 'HELD'
+                    ? '评价待复核'
+                    : appealEligibility.ok
+                    ? '可申诉'
+                    : '不可申诉'}
+                </View>
+              </View>
+
+              {hold ? (
+                <View className={`rating-hold rating-hold--${hold.status.toLowerCase()}`}>
+                  <Text className="rating-hold__title">
+                    {hold.status === 'HELD'
+                      ? '评价已挂起，等待复核'
+                      : hold.status === 'REVOKED'
+                      ? '复核结论：评价撤销'
+                      : '复核结论：评价有效'}
+                  </Text>
+                  <Text className="rating-hold__text">{hold.reason}</Text>
+                  <Text className="rating-hold__text">
+                    {hold.status === 'HELD'
+                      ? '差评暂不计分；被评方可在挂起后 24 小时内申诉 1 次。'
+                      : hold.status === 'REVOKED'
+                      ? '认定恶意评价，差评撤销且始终不计分。'
+                      : '评价有效，已补扣对应身份 2 分。'}
+                  </Text>
+                  {hold.note ? <Text className="rating-hold__note">{hold.note}</Text> : null}
+                </View>
+              ) : null}
+
+              {orderAppeals.map((appeal) => (
+                <View className={`appeal-record appeal-record--${appeal.status.toLowerCase()}`} key={appeal.id}>
+                  <View className="between">
+                    <Text className="appeal-record__title">
+                      {appeal.kind === 'rating' ? '疑似恶意评价申诉' : '判责申诉'} ·{' '}
+                      {appeal.role === 'poster' ? '发单方' : '跑腿员'}
+                    </Text>
+                    <View className={`appeal-status appeal-status--${appeal.status.toLowerCase()}`}>
+                      {APPEAL_STATUS_LABEL[appeal.status]}
+                    </View>
+                  </View>
+                  <Text className="appeal-record__reason">
+                    {CANCEL_REASON_LABEL[appeal.reasonCode]} · {appeal.reasonText}
+                  </Text>
+                  <Text className="tiny muted">
+                    提交 {fmtDateTime(appeal.createdAt)} · 截止 {fmtDateTime(appeal.deadlineAt)}
+                  </Text>
+                  <Text className="appeal-record__result">
+                    {appeal.status === 'PENDING'
+                      ? '申诉中：扣分先保持生效，判定成立后自动冲正。'
+                      : appeal.status === 'UPHELD'
+                      ? '申诉成立：已生成冲正流水，原扣分已冲正。'
+                      : '申诉驳回：维持原判，原扣分继续生效。'}
+                  </Text>
+                  {appeal.resolvedAt ? (
+                    <Text className="appeal-record__resolution">
+                      处理结果：{appeal.resolution} · {fmtDateTime(appeal.resolvedAt)}
+                    </Text>
+                  ) : null}
+                  {appeal.status === 'PENDING' ? (
+                    <View className="appeal-demo">
+                      <Text className="appeal-demo__label">平台演示：</Text>
+                      <View
+                        className="btn btn--sm btn--ghost"
+                        onClick={() => resolveAppealDemo(appeal.id, true)}
+                      >
+                        成立并冲正
+                      </View>
+                      <View
+                        className="btn btn--sm"
+                        onClick={() => resolveAppealDemo(appeal.id, false)}
+                      >
+                        驳回
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+              ))}
+
+              {!orderAppeals.length && appealEligibility.ok ? (
+                <View className="appeal-entry">
+                  <Text className="appeal-entry__text">{appealEligibility.message}</Text>
+                  <View className="btn btn--sm btn--primary" onClick={() => setAppealOpen(true)}>
+                    发起申诉
+                  </View>
+                </View>
+              ) : null}
+              {!orderAppeals.length && !appealEligibility.ok ? (
+                <Text className="p1-note">{appealEligibility.message}</Text>
+              ) : null}
+              <Text className="p1-note">
+                申诉端口位于订单详情与「我的-信用记录」对应流水旁，不是隐藏入口；同一订单同一身份仅 1 次。
+              </Text>
+            </View>
+          ) : null}
+
           {order.stage === 'DONE' ? (
             <View className="detail-card">
               <View className="section-title">服务评价</View>
               <Text className="rate-note">
                 评价只改被评方对应身份分，评价方自身恒为 0；同一订单每人仅 1 次。
               </Text>
+              {hold && hold.status === 'HELD' ? (
+                <View className="rating-hold rating-hold--held">
+                  <Text className="rating-hold__title">评价已挂起，等待复核</Text>
+                  <Text className="rating-hold__text">
+                    {hold.stars} 星评价被系统判定为疑似恶意评价，暂不计分，也不显示扣分；
+                    被评方可在挂起后 24 小时内申诉。
+                  </Text>
+                </View>
+              ) : null}
               {myRating ? (
                 <View className="rating-view">
                   <View className="row gap-6">
@@ -564,7 +709,17 @@ export default function OrderDetail() {
                     </View>
                   ) : null}
                   <Text className="rating-comment">{myRating.comment || '未填写文字评价'}</Text>
-                  <Text className="rating-self">我的信用变动：0（评价方不加分）</Text>
+                  <Text className="rating-self">
+                    {hold && hold.by === role
+                      ? '该评价已挂起，等待复核，暂不计分'
+                      : '我的信用变动：0（评价方不加分）'}
+                  </Text>
+                  {rateResult ? (
+                    <Text className="rating-result">
+                      本次评价已入账：对方信用 {rateResult.targetDelta >= 0 ? '+' : ''}
+                      {rateResult.targetDelta}，我方 {rateResult.selfDelta}
+                    </Text>
+                  ) : null}
                 </View>
               ) : canRate ? (
                 <View className="rating-form">
@@ -611,7 +766,15 @@ export default function OrderDetail() {
 
               {otherRating ? (
                 <View className="rating-other">
-                  <Text className="rating-other__title">对方评价</Text>
+                  <Text className="rating-other__title">
+                    {hold && hold.by !== role
+                      ? hold.status === 'HELD'
+                        ? '对方评价（已挂起）'
+                        : hold.status === 'REVOKED'
+                        ? '对方评价（已撤销）'
+                        : '对方评价（已确认）'
+                      : '对方评价'}
+                  </Text>
                   <View className="row gap-6">
                     <View className="stars">
                       {[1, 2, 3, 4, 5].map((n) => (
@@ -753,6 +916,21 @@ export default function OrderDetail() {
         role={role}
         onClose={() => setCancelOpen(false)}
         onSubmitted={onCancelSubmitted}
+      />
+
+      <AppealSheet
+        visible={appealOpen}
+        order={order}
+        role={role}
+        onClose={() => setAppealOpen(false)}
+        onSubmitted={(res) => {
+          if (!res.ok) {
+            showToast(res.message, 'danger')
+            return
+          }
+          setAppealOpen(false)
+          showToast('申诉已提交，页面显示「申诉中」，扣分流水待判定', 'success')
+        }}
       />
 
       <Sheet
