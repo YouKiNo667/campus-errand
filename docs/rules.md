@@ -1,0 +1,451 @@
+# 校园可信代办 · 规则与数据层（BE）
+
+> 归属：BE（规则与数据）。规则实现唯一事实来源为 `src/services/**`，本文档与代码同步维护。
+> 上游依据：`docs/product-spec.md` v1.1 的 R-01～R-09 与附录 A/B。
+> 本文档只描述新数据层（`src/services`、`src/store/errand.ts`、`src/mock`），旧页面模型（`src/types`、旧 `src/store/index.ts`）保持不变以供兼容。
+
+---
+
+## 0. 结论速览
+
+| 维度 | 实现位置 | 关键口径 |
+| --- | --- | --- |
+| 需求类型 | `services/constants.ts`、`services/validation.ts` | 仅 `takeout / purchase / deliver`，历史 `express` 迁移为 `deliver` |
+| 状态机 | `services/state-machine.ts` | 22 条显式合法转移，非法转移统一拒绝并给字段级文案 |
+| 取消判责 | `services/cancellation.ts` | 附录 A 规则 1→10 顺序短路，输出唯一责任方 |
+| 双身份信用 | `services/credit.ts` | 两套分、两套流水、双日上限、幂等、0–100 钳制 |
+| 信用门槛 | `services/validation.ts` | 档位枚举 0/80/85/90/95，默认 80，发布与接单两侧校验 |
+| 列表分区 | `services/selectors.ts` | 单一状态归属函数，发单方/跑腿员共用 |
+| 申诉闭环 | `services/arbitration.ts` | 24h 内 1 次，申诉中 → 成立冲正 / 驳回维持 |
+| mock | `src/mock/**` | 覆盖全部阶段与判责结果，信用分可对账 |
+| store | `src/store/errand.ts` | 独立 storage key，旧导出零改动 |
+
+---
+
+## 1. 需求类型（R-01）
+
+| 枚举 | 展示名 | 必填差异 |
+| --- | --- | --- |
+| `takeout` | 代取外卖 | 建议填写取餐点 / 取餐单号（不阻断，仅提示） |
+| `purchase` | 代买商品 | **必填**商品清单 + 预估价（>0 且 ≤999 元） |
+| `deliver` | 代送物品 | **必填**物品描述；固定提示「请勿代送违禁品，贵重物品需自行保价」 |
+
+「代取快递」不再作为类型，任何新数据层输出都不含该值。
+
+历史数据迁移映射（`services/migration.ts`）：
+
+| 旧类型 | 新类型 | 说明 |
+| --- | --- | --- |
+| `express` | `deliver` | 快递代取收敛为代送物品，迁移后类型字符串不再出现 |
+| `print` | `deliver` | 打印件代送 |
+| `procedure` | `deliver` | 手续材料代送 |
+| `medicine` | `purchase` | 代买药品属于代买商品 |
+| `queue` | `takeout` | 食堂排队打饭属于代取外卖 |
+| `takeout / purchase / deliver` | 原样 | 幂等 |
+
+旧状态映射：`PENDING→OPEN`、`DELIVERED→CONFIRMING`、`COMPLETED→DONE`、`ABNORMAL→CANCELLED`（并挂 `anomaly.pending=true` 待复核）。
+
+---
+
+## 2. 状态机（显式转移表）
+
+### 2.1 阶段
+
+`OPEN 待接单 → ACCEPTED 已接单 → PICKED 已取件 → DELIVERING 配送中 → DELIVERED 已送达 → CONFIRMING 待确认 → DONE 已完成`
+终态：`DONE`、`CANCELLED`。
+
+- **`DELIVERED` ≠ 完成**：跑腿员点「送达」只进入 `DELIVERED`，系统立即自动进入 `CONFIRMING`，必须发单方确认（或 24h 自动确认）才 `DONE`。
+- 异常（超时 / 爽约 / 损坏 / 丢失 / 争议中）是叠加在阶段上的 `anomaly` 标记，**不新增阶段**，只有仲裁动作能改变阶段。
+
+### 2.2 全部合法转移
+
+| # | 从 | 动作 | 到 | 允许身份 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | OPEN | `runner_accept` | ACCEPTED | 跑腿员 | 原子接单，仅一人成功 |
+| 2 | OPEN | `poster_cancel` | CANCELLED | 发单方 | 双方 0 分，仅计数 |
+| 3 | ACCEPTED | `runner_pick` | PICKED | 跑腿员 | 取件留证 |
+| 4 | ACCEPTED | `poster_cancel` | CANCELLED | 发单方 | 发单方 −2 |
+| 5 | ACCEPTED | `runner_cancel` | **OPEN** | 跑腿员 | 跑腿员 −3，订单回到待接单 |
+| 6 | ACCEPTED | `raise_anomaly` | ACCEPTED | 双方 | 叠加异常，阶段不变 |
+| 7 | ACCEPTED | `arbitration_cancel` | CANCELLED | 系统 | 异常仲裁后取消 |
+| 8 | PICKED | `runner_start_delivery` | DELIVERING | 跑腿员 | — |
+| 9 | PICKED | `poster_cancel` | CANCELLED | 发单方 | 发单方 −3，需说明 |
+| 10 | PICKED | `runner_cancel` | CANCELLED | 跑腿员 | 跑腿员 −5，必须图片 |
+| 11 | PICKED | `raise_anomaly` | PICKED | 双方 | 损坏/丢失叠加 |
+| 12 | PICKED | `arbitration_cancel` | CANCELLED | 系统 | — |
+| 13 | DELIVERING | `runner_delivered` | DELIVERED | 跑腿员 | 必须送达照片 |
+| 14 | DELIVERING | `raise_anomaly` | DELIVERING | 双方 | 配送中唯一出口 |
+| 15 | DELIVERING | `arbitration_cancel` | CANCELLED | 系统 | — |
+| 16 | DELIVERED | `system_pending_confirm` | CONFIRMING | 系统 | 自动，开始 24h 倒计时 |
+| 17 | DELIVERED | `raise_anomaly` | DELIVERED | 发单方 | 未收到 / 有问题 |
+| 18 | CONFIRMING | `poster_confirm` | DONE | 发单方 | 唯一完成入口（人工） |
+| 19 | CONFIRMING | `system_auto_confirm` | DONE | 系统 | 送达满 24h |
+| 20 | CONFIRMING | `raise_anomaly` | CONFIRMING | 发单方 | 订单保持待确认 |
+| 21 | CONFIRMING | `arbitration_cancel` | CANCELLED | 系统 | 未收到申诉成立 |
+| 22 | CONFIRMING | `arbitration_close` | CONFIRMING | 系统 | 证据不足维持待确认 |
+
+### 2.3 非法转移拒绝行为与文案
+
+统一由 `rejectTransition(from, action, actor)` 返回 `RuleResult`，`ok=false`，文案模板：
+
+| 场景 | 错误码 | 文案 |
+| --- | --- | --- |
+| 终态再操作 | `TERMINAL_STATE` | 订单已是「已完成 / 已取消」终态，不可再操作 |
+| 阶段不匹配 | `ILLEGAL_TRANSITION` | 操作「确认收货」要求订单处于「已送达」或「待确认」，当前为「待接单」，已拒绝 |
+| 身份不匹配 | `NOT_YOUR_ACTION` | 「确认收货」只能由发单方执行，已拒绝 |
+
+典型拒绝结果（与单元测试一一对应）：
+
+- `OPEN` 直接 `poster_confirm` → `ILLEGAL_TRANSITION`
+- 跑腿员执行 `poster_confirm` → `NOT_YOUR_ACTION`
+- `ACCEPTED` 直接 `runner_delivered` → `ILLEGAL_TRANSITION`
+- `DELIVERING` / `CONFIRMING` 发起取消 → `CANCEL_NOT_ALLOWED`（「配送中不可单方取消，请报异常」/「已送达，请确认收货或发起申诉」）
+- `DONE` 再取消 → `TERMINAL_STATE`
+- 重复确认收货 → `CONFIRM_NOT_ALLOWED`「订单已完成，无需重复确认」
+
+### 2.4 24 小时自动确认
+
+- 倒计时截止 = `deliveredAt + 24h`；判定 `now >= deadline` 才触发（差 1 分钟不触发）。
+- 自动确认后 `autoConfirmed = true`，**不发**发单方「主动确认 +1」，跑腿员照常结算完成分。
+
+---
+
+## 3. 取消与责任判定（附录 A）
+
+### 3.1 可取消矩阵
+
+| 阶段 | 发单方 | 跑腿员 | 订单去向 |
+| --- | --- | --- | --- |
+| OPEN | 可（0 分，仅计数） | 不可（无跑腿员） | CANCELLED |
+| ACCEPTED | 可（−2） | 可（−3） | 发单方取消 → CANCELLED；跑腿员取消 → **OPEN** |
+| PICKED | 可（−3，需说明） | 可（−5，需图片） | CANCELLED |
+| DELIVERING | 不可单方取消，只可报异常 | 同左 | 仲裁后 CANCELLED |
+| DELIVERED / CONFIRMING | 不可，只能确认收货或申诉 | 不可 | — |
+| DONE / CANCELLED | 不可 | 不可 | — |
+
+### 3.2 证据要求（A.4）
+
+| 阶段 | 图片 | 文字 | 提示文案 |
+| --- | --- | --- | --- |
+| OPEN | 0 | 0 | 待接单阶段无需举证 |
+| ACCEPTED | 0 | 0 | 选择取消原因即可 |
+| PICKED | ≥1 | ≥10 字 | 取件后取消需上传物品状态照片，并填写至少 10 字说明 |
+| DELIVERING | ≥1 | ≥15 字 | 配送中不可单方取消，报异常需上传照片并填写至少 15 字说明 |
+| DELIVERED / CONFIRMING | ≥1 或 ≥15 字 | 二选一 | 未收到申诉需上传照片或填写至少 15 字说明 |
+
+证据不足返回 `EVIDENCE_REQUIRED`，`message` 即上表「提示文案」，前端把「确认取消」按钮置灰即可。
+
+### 3.3 判定算法（顺序短路，输出唯一责任方）
+
+| 规则 | 条件 | 责任方 | 扣分 | 订单去向 |
+| --- | --- | --- | --- | --- |
+| A.2-1 | OPEN + 发单方 | NONE | 0 / 0（`cancel_before_accept` 计数） | CANCELLED |
+| A.2-2 | `runner_timeout` 且 `now > promised + 15min` 或响应间隔 ≥10min | RUNNER | −3 | CANCELLED |
+| A.2-3 | `poster_info_wrong` / `cannot_contact` 且跑腿员发起、证据成立 | POSTER | −2 | CANCELLED |
+| A.2-4 | `item_issue` 且阶段 ≥ PICKED | 有图 → RUNNER；无图 → PENDING_REVIEW | −3 / 0 | CANCELLED / 不变 |
+| A.2-5 | ACCEPTED | 发起方 | 发单方 −2 / 跑腿员 −3 | CANCELLED / OPEN |
+| A.2-6 | PICKED | 发起方 | 发单方 −3 / 跑腿员 −5 | CANCELLED |
+| A.2-7 | DELIVERING 异常流 | 命中 2/3 按规则；否则 NONE | 0 / 0 | CANCELLED（争议未决标记） |
+| A.2-8 | 未收到申诉成立（仲裁） | RUNNER | −10 | CANCELLED（全额退还悬赏） |
+| A.2-9 | 7 日内第 3 次起 ACCEPTED 阶段发单方取消 | 叠加 | 额外 −2 | — |
+| A.2-10 | 兜底 | NEEDS_REVIEW | 0 / 0 | CANCELLED |
+
+补充口径：
+
+- **只扣责任方**；非责任方写一条 `delta=0` 流水（`no_fault_cancel`），防止「互刷取消」。
+- `PENDING_REVIEW` / `NEEDS_REVIEW` 期间 **不写任何扣分流**，订单阶段不变并挂 `anomaly.pending=true`。
+- 同一订单 `(order_id, role, event)` 唯一，重复结算幂等。
+
+### 3.4 仲裁输出（固定三段）
+
+`ArbitrationVerdict`：
+
+1. `liability`：`责任归属：跑腿员（RUNNER）`
+2. `basis[]`：命中规则（如「规则 A.2-5：已接单阶段发单方取消」）+ 用户证据（图片/字数）+ 系统证据（创建时间、承诺送达、状态流转条数）
+3. `disposition`：`compensation` 赔付金额、`posterDelta` / `runnerDelta` 扣分、`warnings[]` 警告、`orderOutcome` 订单去向、`events[]` 落账事件
+
+`verdictToText(verdict)` 直接输出三段式文本，便于渲染。
+
+### 3.5 申诉最小闭环（R-11）
+
+- 入口条件：订单 `CANCELLED`，或 `CONFIRMING` 且存在未决异常；事件发生后 24h 内；同一订单同一身份仅 1 次。
+- 提交内容：原因 code + 文字 ≥15 字 + 图片 1–3 张。
+- 状态机：`PENDING → UPHELD（冲正）/ REJECTED（维持）`。
+- 提交后扣分立即生效，流水 `status = pending_appeal`；成立后写 `appeal_reversal` 冲正流水（`delta = +原值`），原流水保留并标 `reversed`；驳回则恢复 `effective`。
+
+---
+
+## 4. 双身份信用分（附录 B）
+
+### 4.1 数据与计算
+
+- 两个独立字段：`credit_poster`、`credit_runner`，初始分 **90**，范围 0–100，越界截断不报错。
+- 流水：`credit_ledger(userId, role, orderId, event, delta, appliedDelta, status, idempotencyKey, …)`。
+- `credit_poster = clamp(90 + Σ poster 流水)`，`credit_runner = clamp(90 + Σ runner 流水)`，互不引用。
+- 对账：`reconcileCredit(book, userId)` 断言「初始分 + Σ appliedDelta = 当前分」。
+
+### 4.2 跑腿员事件表
+
+| 事件 | 条件 | 变动 |
+| --- | --- | --- |
+| `order_done` | 确认收货 / 24h 自动确认 | +2 |
+| `review_good` | 被评 4–5 星 | +1 |
+| `on_time_bonus` | `deliveredAt ≤ promisedDeliverAt` | +1 |
+| `late_done` | 超时但最终完成 | −1 |
+| `review_bad` | 被评 1–2 星 | −2 |
+| `cancel_after_accept` | ACCEPTED 阶段跑腿员取消 | −3 |
+| `cancel_after_pickup` | PICKED 阶段跑腿员取消 | −5 |
+| `not_delivered_confirmed` | 未收到 / 丢失判责成立 | −10 |
+| `runner_timeout_fault` | 判责：超时或失联（A.2-2 / A.2-7） | −3 |
+| `damage_confirmed` | 判责：损坏且证据成立（A.2-4） | −3 |
+| `no_fault_cancel` | 无责取消 | 0 |
+| `review_given` | 主动评价发单方 | 0 |
+
+### 4.3 发单方事件表
+
+| 事件 | 条件 | 变动 |
+| --- | --- | --- |
+| `order_done_poster` | 被跑腿员评 4–5 星 | +2 |
+| `confirm_on_time` | 送达后 24h 内主动确认 | +1 |
+| `cancel_before_accept` | OPEN 阶段取消 | 0（仅计数） |
+| `cancel_after_accept` | ACCEPTED 阶段取消 | −2 |
+| `cancel_after_pickup` | PICKED 阶段取消 | −3 |
+| `poster_info_fault` | 判责：信息有误 / 失联 | −2 |
+| `false_address_hit` | 虚假地址 / 恶意不收货 | −8 |
+| `review_bad_poster` | 被跑腿员评 1–2 星（对称补齐，附录 B 未单列） | −2 |
+| `no_fault_cancel` | 无责取消 | 0 |
+| `review_given` | 主动评价跑腿员 | 0 |
+
+系统事件：`appeal_reversal`（申诉冲正，值取原流水相反数）、`legacy_carryover`（迁移补记）。
+
+### 4.4 四条硬规则
+
+1. **评价方恒 0**：`review_given` 无论传入什么 delta 都写 0。
+2. **只扣责任方**：负向事件的 `role` 由判责结果决定，未判定不扣分。
+3. **幂等**：`(orderId, role, event)` 唯一，重复请求返回首次结果（`IDEMPOTENT_REPLAY`）。
+4. **上限与钳制**：日累计加分跑腿员 +6 / 发单方 +4，超出部分只记流水不生效；最终分 `clamp(0, 100)`。
+
+### 4.5 日上限与钳制细节
+
+- 只对**正向**变动限流；扣分不设日上限。
+- 触顶时流水 `delta` 记录请求值、`appliedDelta=0`、`capped=true`，前端提示「今日加分已达上限」。
+- 钳制时 `appliedDelta` 记录实际生效值，`clamped=true`，保证对账成立。
+
+---
+
+## 5. 信用门槛（R-09）
+
+- 档位枚举：`0（不限）/ 80 / 85 / 90 / 95`，默认 **80**，不允许自由输入。
+- 校验两侧：
+  - 发布侧 `validateOrderDraft` 校验档位，非法返回 `CREDIT_REQUIREMENT_INVALID`；
+  - 接单侧 `checkRunnerCredit(order, credit_runner)` 只读跑腿员分，不足返回 `CREDIT_TOO_LOW`，文案「信用分不足，暂不可接该订单（要求 ≥ 95，当前 92，差 3 分）」。
+- 大厅置灰卡片文案：`creditRequirementCardText` =「该订单要求信用分 ≥ 95，当前 92，暂不可接」；弹窗补充 `hint`「如何提升：按时送达、确认收货后获得好评」。
+- 锁定：仅 `OPEN` 可修改，已接单返回 `CREDIT_REQUIREMENT_LOCKED`。
+
+---
+
+## 6. 防重复接单（原子 / 幂等 / 已接单提示）
+
+- 入参 `expectedRevision` 模拟乐观锁：与订单当前 `revision` 不一致返回 `STALE_STATE`，并发只有一个请求成功。
+- 相同 `idempotencyKey` + 相同跑腿员重复提交 → `IDEMPOTENT_REPLAY`，返回首次结果，订单版本不变。
+- 已被他人接单 → `ORDER_TAKEN`，文案「手慢了，该订单已被许一鸣接走」。
+- 其他拦截：`SELF_CONTRACT`（自接自单）、`CREDIT_FROZEN`、`NIGHT_CUTOFF`、`DEADLINE_EXPIRED`、`ORDER_NOT_OPEN`。
+
+---
+
+## 7. 列表分区（R-02 / R-03）
+
+- 唯一归属函数 `sectionOfStage(stage)`：
+  - 进行中 = `OPEN / ACCEPTED / PICKED / DELIVERING / DELIVERED / CONFIRMING`
+  - 已完成 = `DONE / CANCELLED`
+- `buildOrderSections(orders, { view, now, expanded })` 返回两个分区、页头计数（进行中 / 已完成 / 完成单 / 已取消 / 待评价 / 超时 / 收入）、折叠状态与占位标记。
+- 排序：
+  - 发单方：`CONFIRMING/DELIVERED > DELIVERING > PICKED > ACCEPTED > OPEN`，同级按承诺送达时间升序；
+  - 跑腿员：超时单置顶（同组按承诺时间倒序），其余按承诺送达时间升序；
+  - 已完成：完成/取消时间倒序。
+- 已完成 >3 单默认折叠（`visibleCompleted` 只给 3 条）；为空时 `showCompletedPlaceholder=true`，标题不隐藏。
+- 「已完成」计数不含已取消（`counts.done` 与 `counts.cancelled` 分开）。
+
+---
+
+## 8. 定位与预计送达时间（P1）
+
+- 只留字段与 mock，不接地图 SDK：`pickup/dropoff` 支持 `lat/lng`；`promisedDeliverAt` 由档位计算；`distanceKm` 为 mock（经纬度存在时按球面距离估算）。
+- 超时判定：`isOverdue(order, now)`，`lateMinutes` 在送达时写入，作为判责与扣分证据。
+- 时限档位：`30m / 45m / 1h / today18`，解析函数 `computePromisedDeliverAt`。
+
+---
+
+## 9. 前端接口清单
+
+> 通用返回：`RuleResult<T> = { ok: true; code: 'OK' | 'IDEMPOTENT_REPLAY'; message: string; data: T } | { ok: false; code: RuleErrorCode; message: string; details?: object }`。
+> 所有函数都不会修改入参 `state`（内部克隆），返回值里的 `data.state` 才是新状态。
+
+### 9.1 订单操作（`src/services/orders.ts`）
+
+| 函数 | 入参 | 返回 data | 主要错误码 |
+| --- | --- | --- | --- |
+| `publishOrder(state, input, now)` | `PublishOrderInput` | `{ state, order }` | `TYPE_INVALID` `BOUNTY_OUT_OF_RANGE` `DEADLINE_OUT_OF_RANGE` `NIGHT_CUTOFF` `CREDIT_REQUIREMENT_INVALID` `FIELD_REQUIRED` |
+| `acceptOrder(state, input)` | `{ orderId, runnerId, runnerName?, now, idempotencyKey?, expectedRevision?, runnerFrozen? }` | `{ state, order, replayed }` | `ORDER_NOT_FOUND` `ORDER_TAKEN` `ORDER_NOT_OPEN` `STALE_STATE` `CREDIT_TOO_LOW` `CREDIT_FROZEN` `NIGHT_CUTOFF` `DEADLINE_EXPIRED` `SELF_CONTRACT` |
+| `pickOrder(state, { orderId, runnerId, now, evidence? })` | — | `{ state, order }` | `NOT_PARTICIPANT` `ILLEGAL_TRANSITION` |
+| `startDelivery(state, { orderId, runnerId, now })` | — | `{ state, order }` | 同上 |
+| `markDelivered(state, { orderId, runnerId, now, evidence? })` | 送达照片必填 | `{ state, order }` | `EVIDENCE_REQUIRED` `ILLEGAL_TRANSITION` |
+| `confirmOrder(state, { orderId, posterId, now })` | — | `{ state, order, ledgerIds }` | `NOT_PARTICIPANT` `CONFIRM_NOT_ALLOWED` `ANOMALY_PENDING` |
+| `autoConfirmDue(state, now)` | — | `{ state, confirmed[], ledgerIds[] }` | 无（幂等） |
+| `cancelOrder(state, input)` | `CancelOrderInput` | `{ state, order, decision, record }` | `CANCEL_NOT_ALLOWED` `CANCEL_REASON_INVALID` `EVIDENCE_REQUIRED` `TERMINAL_STATE` |
+| `rateOrder(state, { orderId, by, stars, tags?, comment?, now })` | — | `{ state, order, targetDelta, selfDelta }` | `RATING_NOT_ALLOWED` `ALREADY_RATED` `NOT_PARTICIPANT` |
+| `raiseAnomaly(state, { orderId, by, kind, claim, evidence?, now })` | — | `{ state, order }` | `EVIDENCE_REQUIRED` `ANOMALY_PENDING` `CANCEL_NOT_ALLOWED` |
+| `resolveAnomaly(state, { orderId, responsible, reason, note, now, compensation? })` | 仲裁入口 | `{ state, order, verdict, record? }` | `ORDER_NOT_FOUND` `ILLEGAL_TRANSITION` |
+| `setCreditRequirement(state, { orderId, posterId, value, now })` | — | `{ state, order }` | `CREDIT_REQUIREMENT_LOCKED` `CREDIT_REQUIREMENT_INVALID` `NOT_PARTICIPANT` |
+
+### 9.2 校验（`src/services/validation.ts`）
+
+| 函数 | 返回 |
+| --- | --- |
+| `validateOrderDraft(input, now)` | `{ ok, errors: [{ field, code, message }], flags: string[], normalized: { type, promisedDeliverAt, creditRequirement } }` |
+| `validateCreditRequirement(value?)` | `RuleResult<number>`，缺省 80 |
+| `computePromisedDeliverAt(input, now)` | `RuleResult<number>` 时间戳 |
+| `checkRunnerCredit(order, score)` | `{ ok, code?, message, requirement, current, shortfall, hint? }` |
+| `creditRequirementCardText(order, score)` | 置灰卡片文案字符串 |
+| `creditRequirementLabel(requirement)` | 「不限」/「跑腿员信用 ≥ 95」 |
+
+### 9.3 信用（`src/services/credit.ts`）
+
+| 函数 | 说明 |
+| --- | --- |
+| `getScore(book, userId, role)` | `role: 'poster' \| 'runner'`，互不影响 |
+| `creditHistory(book, userId, role)` | 流水视图 `{ orderNo, eventLabel, delta, appliedDelta, statusLabel, createdAt }` |
+| `grantCredit(book, input)` | 写流水并结算，返回 `{ entry, scoreBefore, scoreAfter, applied, capped, clamped }` |
+| `reverseLedger(book, { ledgerId, now, reason })` | 申诉冲正 |
+| `markPendingAppeal` / `markAppealRejected` | 申诉中的流水状态流转 |
+| `reconcileCredit(book, userId)` | 对账断言结果 |
+| `dailyPositiveTotal(book, userId, role, now)` | 当日已生效加分合计 |
+
+### 9.4 取消与仲裁（`src/services/cancellation.ts`、`arbitration.ts`）
+
+| 函数 | 说明 |
+| --- | --- |
+| `cancelPermission(stage, initiator)` | `{ allowed, message, consequence }`，用于取消按钮置灰与「本次取消 −N」提示 |
+| `decideCancellation(input)` | `CancelDecision`（`responsible`、`deltaPoster/deltaRunner`、`events`、`evidenceRequirement`、`ruleRefs`、`verdict`） |
+| `checkCancelEvidence(stage, evidence, text)` | `{ ok, message?, requirement }` |
+| `arbitrate(input)` | `{ verdict, events, orderOutcome }` 三段式仲裁 |
+| `verdictToText(verdict)` | 三段式文本 |
+| `checkAppealEligibility(state, orderId, role, now, userId?)` | `{ ok, message, deadlineAt, remainingMinutes }` |
+| `openAppeal(state, input)` | `RuleResult<{ appeal, ledgerIds, state }>` |
+| `resolveAppeal(state, { appealId, upheld, resolution, now })` | `RuleResult<{ appeal, reversed, scoreAfter, state }>` |
+| `APPEAL_STATUS_LABEL` | 申诉中 / 已冲正 / 申诉驳回 |
+
+### 9.5 列表与大厅（`src/services/selectors.ts`）
+
+| 函数 | 说明 |
+| --- | --- |
+| `sectionOfStage(stage)` / `listSectionOf(order)` | `'active' \| 'completed'` |
+| `buildOrderSections(orders, { view, now, expanded? })` | 两个分区 + `counts` + `completedCollapsed` + `showCompletedPlaceholder` + `visibleCompleted` |
+| `summaryText(counts, view)` | 页头文案，与分区数量一致 |
+| `ordersOfPoster` / `ordersOfRunner` / `openOrders` | 身份过滤 |
+| `canAcceptCard(order, score, now)` | 大厅卡片是否可接 |
+| `isOverdue` / `remainingMinutes` / `orderFlags` | 超时与待确认标记 |
+
+### 9.6 迁移（`src/services/migration.ts`）
+
+| 函数 | 说明 |
+| --- | --- |
+| `migrateLegacyState({ orders, runners?, posterId?, senderName? }, now)` | 返回 `{ state, report }`，`report` 含 `typeMapping`、`expressRemoved`、`creditCarryover` |
+| `migrateLegacyOrder(legacy, now, posterId)` | 单条迁移 |
+| `mapLegacyType` / `mapLegacyStage` | 类型 / 状态映射 |
+
+### 9.7 Store（`src/store/errand.ts`，新增，不影响旧 store）
+
+```ts
+import { useErrandState, errandActions, errandHelpers } from '../../store/errand'
+```
+
+| 导出 | 说明 |
+| --- | --- |
+| `useErrandState()` | React hook，订阅新数据层（独立 storage key `campus_errand_rules_v3`） |
+| `getErrandState()` / `subscribeErrand(fn)` | 非 hook 用法 |
+| `errandActions.publishOrder / acceptOrder / pickOrder / startDelivery / markDelivered / confirmOrder / autoConfirm / cancelOrder / rateOrder / raiseAnomaly / resolveAnomaly / submitAppeal / resolveAppeal / setCreditRequirement` | 包装领域函数并持久化，返回同一个 `RuleResult` |
+| `errandActions.importLegacy(legacy, now)` | 导入旧 store 状态并完成类型迁移，返回迁移报告 |
+| `errandActions.resetDemo()` / `clearOrders()` | 重置演示数据 / 清空订单保留信用 |
+| `errandHelpers.posterSections / runnerSections / hall / credits / creditHistory / order` | 页面取数便捷函数 |
+
+### 9.8 错误码与提示文案
+
+| 错误码 | 默认文案（带参数时按实际值填充） |
+| --- | --- |
+| `ORDER_NOT_FOUND` | 订单不存在或已被重置 |
+| `NOT_PARTICIPANT` | 你不是该订单的参与方，无法执行此操作 |
+| `ILLEGAL_TRANSITION` | 操作「X」要求订单处于「A」或「B」，当前为「C」，已拒绝 |
+| `TERMINAL_STATE` | 订单已是「已完成」终态，不可再操作 |
+| `NOT_YOUR_ACTION` | 「确认收货」只能由发单方执行，已拒绝 |
+| `ORDER_NOT_OPEN` | 订单当前为「配送中」，无法接单 |
+| `ORDER_TAKEN` | 手慢了，该订单已被许一鸣接走 |
+| `STALE_STATE` | 订单状态已变化，请刷新后重试 |
+| `CREDIT_TOO_LOW` | 信用分不足，暂不可接该订单（要求 ≥ 95，当前 92，差 3 分） |
+| `CREDIT_FROZEN` | 账号已被平台冻结，无法接单 |
+| `NIGHT_CUTOFF` | 22:00 后停止接单，次日 07:00 恢复 |
+| `DEADLINE_EXPIRED` | 订单已超过承诺送达时间，无法接单 |
+| `SELF_CONTRACT` | 不能接自己发布的订单 |
+| `TYPE_INVALID` | 需求类型仅支持「代取外卖 / 代买商品 / 代送物品」 |
+| `BOUNTY_OUT_OF_RANGE` | 悬赏金额需在 3—100 元之间 |
+| `DEADLINE_OUT_OF_RANGE` | 时限需在 15—1440 分钟之间（与 22:00 截单冲突时按 `NIGHT_CUTOFF` 提示） |
+| `FIELD_REQUIRED` | 按字段返回具体文案（如「代送物品请填写物品描述」） |
+| `CREDIT_REQUIREMENT_INVALID` | 接单信用要求仅支持 不限 / 80 / 85 / 90 / 95 |
+| `CREDIT_REQUIREMENT_LOCKED` | 已接单，无法修改接单信用要求；如需修改请取消后重发 |
+| `CANCEL_NOT_ALLOWED` | 配送中不可单方取消，请「报异常」进入仲裁 / 已送达，请确认收货或发起申诉 |
+| `CANCEL_REASON_INVALID` | 当前阶段不支持该取消原因：计划有变 |
+| `EVIDENCE_REQUIRED` | 取件后取消需上传物品状态照片，并填写至少 10 字说明 |
+| `APPEAL_WINDOW_CLOSED` | 已超过 24 小时申诉时限，无法申诉 |
+| `APPEAL_ALREADY_SUBMITTED` | 该订单你已申诉过，仅可申诉 1 次 |
+| `APPEAL_NOT_ALLOWED` | 当前订单不可申诉（仅已取消或未收到争议的订单可申诉） |
+| `APPEAL_NOT_PENDING` | 该申诉已处理，无法重复处理 |
+| `ALREADY_RATED` | 你已评价过该订单 |
+| `RATING_NOT_ALLOWED` | 订单未完成，暂不可评价 |
+| `EVENT_NOT_ALLOWED` | 该身份不允许写入事件「X」 |
+| `AUTO_CONFIRM_NOT_DUE` | 未满 24 小时，暂不触发自动确认 |
+| `ANOMALY_PENDING` | 该订单已有待处理的争议，请等待平台判定 |
+| `CONFIRM_NOT_ALLOWED` | 订单已完成，无需重复确认 |
+| `IDEMPOTENT_REPLAY` | 重复请求已按首次结果返回（`ok=true`） |
+
+---
+
+## 10. 验证
+
+### 10.1 命令
+
+```bash
+# 1) 安装依赖
+npm ci
+
+# 2) 规则可执行验证（编译到临时目录后运行，构建产物不进入仓库）
+npx tsc src/services/__tests__/run.ts --outDir /tmp/rules-verify \
+  --module commonjs --target es2020 --moduleResolution node \
+  --esModuleInterop --skipLibCheck --strict false
+node /tmp/rules-verify/services/__tests__/run.js
+
+# 3) 全量类型检查与构建
+npx tsc --noEmit
+npm run build:h5
+```
+
+### 10.2 覆盖范围（54 个用例）
+
+金额上下限（3/100 边界、2/101 拒绝）、时限（15/1441、24h 与 22:00 冲突）、22:00 截单（21:00 / 21:50+30 / 22:30 / 06:59 / 07:00）、三类需求与 express 迁移、代买必填与代送必填、信用档位（0/80/85/90/95、88/105 拒绝）、门槛边界（95 可接 / 94 差 1 分）、发布与接单两侧校验、门槛锁定、完整状态链路、送达≠完成、非法转移（越级/越权/终态）、配送中取消拦截、24h 自动确认边界（差 1 分钟 / 满 24 小时）、重复确认、送达照片必填、并发接单与幂等、自接自单/超时/冻结/夜间拦截、取消规则 A.2-1～A.2-10（含 15 分钟宽限边界、损坏证据不足、7 日第 3 次叠加）、申诉（受理 / 冲正 / 超时 / 重复）、仲裁未收到 −10 与全额赔付、信用幂等、日上限（+6 / +4）、钳制（0 / 100）、双身份隔离、对账、互评只改被评方、分区归属与排序/折叠/占位、超时置顶、三段式仲裁字段、mock 数据自检。
+
+### 10.3 实测结果
+
+```
+规则验证：54/54 通过
+全部通过 ✅
+```
+
+`npx tsc --noEmit` 与 `npm run build:h5` 均通过（见交付说明）。
+
+---
+
+## 11. 与旧代码的兼容边界
+
+- 旧 `src/store/index.ts`、`src/store/factory.ts`、`src/store/scenarios.ts` 的导出保持不变，`src/pages/**` 无需改动即可继续编译运行。
+- 新数据层使用独立 storage key `campus_errand_rules_v3`，不会污染旧 demo 的 `campus_errand_state_v2`。
+- `src/types/index.ts` 仍保留旧类型枚举（含 `express` 等），仅供旧页面使用；**新数据层不读取、不产出旧类型**。
+- 迁移入口：`errandActions.importLegacy(legacyStateFromOldStore)`，可在「场景实验室」或一次性脚本中调用。
