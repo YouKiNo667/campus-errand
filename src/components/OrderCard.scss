@@ -1,17 +1,20 @@
+@use './tokens' as *;
+
 .order-card {
   position: relative;
   margin-bottom: 12px;
-  padding: 14px;
-  border-radius: 16px;
-  background-color: #ffffff;
-  box-shadow: 0 10px 26px rgba(17, 34, 64, 0.07);
+  padding: 15px;
+  border-radius: 18px;
+  background-color: $surface;
+  box-shadow: $shadow-card;
   border: 1px solid transparent;
   overflow: hidden;
+  @include tap(0.995);
 }
 
 .order-card--overdue {
-  border-color: rgba(210, 44, 66, 0.35);
-  box-shadow: 0 10px 26px rgba(210, 44, 66, 0.12);
+  border-color: rgba(217, 43, 69, 0.28);
+  box-shadow: 0 8px 24px rgba(217, 43, 69, 0.12);
 }
 
 .order-card--overdue::before {
@@ -21,12 +24,12 @@
   top: 0;
   bottom: 0;
   width: 4px;
-  background-image: linear-gradient(180deg, #d22c42, #f2748a);
+  background-image: linear-gradient(180deg, $danger-500, #f2748a);
 }
 
 .order-card--focus {
-  border-color: rgba(43, 92, 230, 0.45);
-  box-shadow: 0 12px 30px rgba(43, 92, 230, 0.16);
+  border-color: rgba(43, 92, 230, 0.3);
+  box-shadow: 0 10px 26px rgba(43, 92, 230, 0.12);
 }
 
 .order-card__top {
@@ -45,48 +48,51 @@
 }
 
 .order-card__kind {
-  font-size: 10.5px;
+  font-size: $fs-10;
   font-weight: 600;
-  color: #46536b;
+  color: $ink-2;
 }
 
 .order-card__no {
-  font-size: 10px;
-  color: #a3adbd;
+  font-size: 9.5px;
+  color: $ink-4;
+  @include tabular;
 }
 
 .order-card__title {
   display: block;
-  margin-top: 2px;
-  font-size: 14px;
+  margin-top: 3px;
+  font-size: $fs-14;
   font-weight: 700;
-  color: #16212f;
   line-height: 1.4;
+  color: $ink-1;
+  @include clamp-2;
 }
 
 .order-card__addr {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  margin-top: 10px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background-color: #f7f9fc;
+  gap: 7px;
+  margin-top: 11px;
+  padding: 9px 10px;
+  border-radius: $r-sm;
+  background-color: $surface-2;
 }
 
 .order-card__pin {
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
   margin-top: 5px;
   border-radius: 50%;
-  background-color: #2b5ce6;
-  flex-shrink: 0;
+  background-color: $brand-500;
+  box-shadow: 0 0 0 3px rgba(43, 92, 230, 0.14);
 }
 
 .order-card__addr-text {
-  font-size: 11.5px;
+  font-size: $fs-11;
   line-height: 1.5;
-  color: #46536b;
+  color: $ink-2;
 }
 
 .order-card__tags {
@@ -101,12 +107,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 9px;
 }
 
 .order-card__p1 {
-  font-size: 9.5px;
-  color: #b4bdcb;
+  font-size: 9px;
+  color: $ink-4;
 }
 
 .order-card__foot {
@@ -115,12 +121,14 @@
   justify-content: space-between;
   gap: 10px;
   margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed rgba(22, 33, 47, 0.08);
+  padding-top: 11px;
+  border-top: 1px dashed $line-strong;
 }
 
 .order-card__bounty {
-  font-size: 17px;
-  font-weight: 700;
-  color: #c9821e;
+  font-size: $fs-18;
+  font-weight: 800;
+  letter-spacing: -0.4px;
+  color: $gold-500;
+  @include tabular;
 }

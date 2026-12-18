@@ -1,84 +1,101 @@
+@use './tokens' as *;
+
+// ---------- 类型徽标 ----------
 .type-badge {
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
   display: flex;
   align-items: center;
   justify-content: center;
   color: #ffffff;
-  font-size: 15px;
+  font-size: $fs-15;
   font-weight: 700;
-  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
 }
 
 .type-badge--sm {
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
-  font-size: 12px;
+  width: 30px;
+  height: 30px;
+  border-radius: $r-sm;
+  font-size: $fs-12;
 }
 
+// ---------- 空态 ----------
 .empty {
   padding: 40px 16px;
   text-align: center;
 }
 
 .empty__mark {
-  width: 46px;
-  height: 46px;
+  position: relative;
+  width: 48px;
+  height: 48px;
   margin: 0 auto 12px;
   border-radius: 16px;
-  background-image: linear-gradient(140deg, #e8edf7, #f4f7fc);
-  border: 1px dashed rgba(43, 92, 230, 0.25);
+  background-image: linear-gradient(140deg, #e8eefb, #f6f8fd);
+  border: 1px dashed rgba(43, 92, 230, 0.24);
+}
+
+.empty__mark::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  transform: translate(-50%, -50%);
+  background-color: rgba(43, 92, 230, 0.28);
 }
 
 .empty__text {
   display: block;
-  font-size: 13px;
-  color: #8a97ac;
+  font-size: $fs-13;
+  font-weight: 600;
+  color: $ink-2;
 }
 
 .empty__hint {
   display: block;
   margin-top: 6px;
-  font-size: 11px;
-  color: #a3adbd;
+  font-size: $fs-11;
   line-height: 1.6;
+  color: $ink-3;
 }
 
-.mini-tag--info {
-  color: #1b54c8;
-  background-color: #e9f1ff;
-}
-
+// ---------- 区块头 ----------
 .section-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 14px 2px 8px;
+  padding: 16px 2px 9px;
 }
 
 .section-head__title {
-  font-size: 14px;
+  font-size: $fs-15;
   font-weight: 700;
-  color: #16212f;
   letter-spacing: 0.2px;
+  color: $ink-1;
 }
 
 .section-head__count {
   min-width: 20px;
   height: 20px;
   padding: 0 6px;
-  border-radius: 10px;
+  border-radius: $r-pill;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background-color: rgba(43, 92, 230, 0.1);
-  color: #2b5ce6;
-  font-size: 11px;
+  background-color: $brand-50;
+  color: $brand-600;
+  font-size: $fs-10;
   font-weight: 700;
+  @include tabular;
 }
 
+// ---------- 指标格 ----------
 .stat-box {
   flex: 1;
   min-width: 0;
@@ -87,33 +104,35 @@
 
 .stat-box__value {
   display: block;
-  font-size: 19px;
-  font-weight: 700;
-  color: #16212f;
+  font-size: $fs-20;
+  font-weight: 800;
   line-height: 1.2;
+  letter-spacing: -0.4px;
+  color: $ink-1;
+  @include tabular;
 }
 
 .stat-box__value--warn {
-  color: #c9821e;
+  color: $gold-500;
 }
 
 .stat-box__value--danger {
-  color: #d22c42;
+  color: $danger-500;
 }
 
 .stat-box__value--ok {
-  color: #0e8f6b;
+  color: $ok-500;
 }
 
 .stat-box__label {
   display: block;
   margin-top: 3px;
-  font-size: 10.5px;
-  color: #8a97ac;
+  font-size: 9.5px;
+  color: $ink-3;
 }
 
 .type-label {
-  font-size: 11px;
+  font-size: $fs-11;
   font-weight: 600;
-  color: #46536b;
+  color: $ink-2;
 }

@@ -1,15 +1,18 @@
+@use './tokens' as *;
+
 .credit-panel {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
+// ---------- 身份切换 ----------
 .credit-tabs {
   display: flex;
-  gap: 8px;
+  gap: 4px;
   padding: 4px;
   border-radius: 14px;
-  background-color: #eef1f7;
+  background-color: $surface-3;
 }
 
 .credit-tab {
@@ -17,76 +20,84 @@
   padding: 9px 6px;
   border-radius: 11px;
   text-align: center;
-  transition: background-color 0.2s ease;
+  transition: background-color $dur $ease, box-shadow $dur $ease, transform $dur-fast $ease;
+}
+
+.credit-tab:active {
+  transform: scale(0.98);
 }
 
 .credit-tab--active {
-  background-color: #ffffff;
-  box-shadow: 0 6px 14px rgba(17, 34, 64, 0.08);
+  background-color: $surface;
+  box-shadow: 0 6px 16px rgba(15, 23, 41, 0.08);
 }
 
 .credit-tab__label {
   display: block;
-  font-size: 12.5px;
+  font-size: $fs-12;
   font-weight: 700;
-  color: #46536b;
+  color: $ink-2;
+  transition: color $dur $ease;
 }
 
 .credit-tab--active .credit-tab__label {
-  color: #16212f;
+  color: $ink-1;
 }
 
 .credit-tab__sub {
   display: block;
   margin-top: 2px;
-  font-size: 10px;
-  color: #8a97ac;
+  font-size: 9.5px;
+  color: $ink-3;
 }
 
+// ---------- 信用分主卡 ----------
 .credit-card {
   padding: 16px;
-  border-radius: 16px;
-  background-color: #ffffff;
-  box-shadow: 0 10px 26px rgba(17, 34, 64, 0.07);
+  border-radius: 18px;
+  background-color: $surface;
+  box-shadow: $shadow-card;
 }
 
 .credit-card__owner {
-  font-size: 12px;
+  font-size: $fs-12;
   font-weight: 600;
-  color: #46536b;
+  color: $ink-2;
 }
 
 .credit-card__scoreline {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .credit-card__score {
   font-size: 40px;
   font-weight: 800;
   line-height: 1;
-  letter-spacing: -1px;
+  letter-spacing: -1.4px;
+  @include tabular;
 }
 
 .credit-card__max {
-  font-size: 12px;
-  color: #a3adbd;
+  font-size: $fs-12;
+  color: $ink-4;
 }
 
 .credit-card__note {
   display: block;
-  margin-top: 6px;
-  font-size: 10.5px;
-  color: #8a97ac;
-  line-height: 1.5;
+  margin-top: 7px;
+  font-size: $fs-10;
+  line-height: 1.55;
+  color: $ink-3;
 }
 
 .credit-card__badge {
+  flex-shrink: 0;
   padding: 5px 10px;
-  border-radius: 10px;
-  font-size: 11px;
+  border-radius: $r-pill;
+  font-size: $fs-11;
   font-weight: 700;
 }
 
@@ -94,29 +105,29 @@
   display: block;
   margin-top: 10px;
   font-size: 9.5px;
-  color: #b4bdcb;
+  color: $ink-4;
 }
 
 .credit-bar {
   height: 6px;
-  margin-top: 12px;
+  margin-top: 13px;
   border-radius: 3px;
-  background-color: #eef1f7;
+  background-color: $surface-3;
   overflow: hidden;
 }
 
 .credit-bar__fill {
   height: 6px;
   border-radius: 3px;
-  transition: width 0.3s ease;
+  transition: width 0.35s $ease;
 }
 
 .credit-card__stats {
   display: flex;
   gap: 8px;
   margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px dashed rgba(22, 33, 47, 0.08);
+  padding-top: 13px;
+  border-top: 1px dashed $line-strong;
 }
 
 .credit-stat {
@@ -126,31 +137,33 @@
 
 .credit-stat__value {
   display: block;
-  font-size: 13px;
+  font-size: $fs-13;
   font-weight: 700;
-  color: #16212f;
+  color: $ink-1;
+  @include tabular;
 }
 
 .credit-stat__value--ok {
-  color: #0e8f6b;
+  color: $ok-500;
 }
 
 .credit-stat__value--bad {
-  color: #d22c42;
+  color: $danger-500;
 }
 
 .credit-stat__label {
   display: block;
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 9.5px;
-  color: #8a97ac;
+  color: $ink-3;
 }
 
+// ---------- 信用流水 ----------
 .credit-ledger {
-  padding: 14px;
-  border-radius: 16px;
-  background-color: #ffffff;
-  box-shadow: 0 10px 26px rgba(17, 34, 64, 0.07);
+  padding: 15px;
+  border-radius: 18px;
+  background-color: $surface;
+  box-shadow: $shadow-card;
 }
 
 .credit-ledger__head {
@@ -158,16 +171,17 @@
 }
 
 .credit-ledger__title {
-  font-size: 13px;
+  font-size: $fs-13;
   font-weight: 700;
-  color: #16212f;
+  letter-spacing: 0.2px;
+  color: $ink-1;
 }
 
 .ledger-row {
   display: flex;
   gap: 10px;
-  padding: 10px 0;
-  border-bottom: 1px solid rgba(22, 33, 47, 0.05);
+  padding: 11px 0;
+  border-bottom: 1px solid $line;
 }
 
 .ledger-row:last-child {
@@ -175,49 +189,51 @@
 }
 
 .ledger-row__event {
-  font-size: 12.5px;
+  font-size: $fs-12;
   font-weight: 600;
-  color: #16212f;
+  color: $ink-1;
 }
 
 .ledger-row__meta {
   display: block;
-  margin-top: 2px;
-  font-size: 10px;
-  color: #8a97ac;
+  margin-top: 3px;
+  font-size: 9.5px;
+  color: $ink-3;
+  @include tabular;
 }
 
 .ledger-row__note {
   display: block;
   margin-top: 3px;
-  font-size: 10px;
-  color: #a3adbd;
-  line-height: 1.5;
+  font-size: 9.5px;
+  line-height: 1.55;
+  color: $ink-3;
 }
 
 .ledger-row__right {
-  text-align: right;
   flex-shrink: 0;
+  text-align: right;
 }
 
 .ledger-row__delta {
-  font-size: 15px;
-  font-weight: 700;
-  color: #8a97ac;
+  font-size: $fs-15;
+  font-weight: 800;
+  color: $ink-3;
+  @include tabular;
 }
 
 .ledger-row__delta--up {
-  color: #0e8f6b;
+  color: $ok-500;
 }
 
 .ledger-row__delta--down {
-  color: #d22c42;
+  color: $danger-500;
 }
 
 .ledger-row__raw {
   display: block;
   font-size: 9px;
-  color: #b4bdcb;
+  color: $ink-4;
 }
 
 .ledger-appeal {
@@ -225,89 +241,90 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 7px;
 }
 
 .appeal-pill {
-  padding: 2px 7px;
-  border-radius: 7px;
+  padding: 3px 8px;
+  border-radius: $r-xs;
   font-size: 9.5px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .appeal-pill--pending {
-  color: #a8680a;
-  background-color: #fff4e0;
+  color: $warn-500;
+  background-color: $warn-50;
 }
 
 .appeal-pill--upheld {
-  color: #0e8f6b;
-  background-color: rgba(14, 143, 107, 0.1);
+  color: $ok-500;
+  background-color: $ok-50;
 }
 
 .appeal-pill--rejected {
-  color: #a52a3d;
-  background-color: #fdecee;
+  color: $danger-700;
+  background-color: $danger-50;
 }
 
 .ledger-appeal__link {
   font-size: 9.5px;
-  color: #2b5ce6;
+  color: $ink-3;
 }
 
 .ledger-appeal__action {
-  padding: 3px 8px;
-  border-radius: 7px;
-  font-size: 10px;
+  padding: 4px 9px;
+  border-radius: $r-xs;
+  font-size: $fs-10;
   font-weight: 600;
-  color: #2b5ce6;
-  background-color: rgba(43, 92, 230, 0.08);
-  border: 1px solid rgba(43, 92, 230, 0.25);
+  color: $brand-500;
+  background-color: $brand-50;
+  box-shadow: inset 0 0 0 1px rgba(43, 92, 230, 0.2);
+  @include tap(0.95);
 }
 
 .ledger-appeal__deadline {
   font-size: 9px;
-  color: #a3adbd;
+  color: $ink-4;
 }
 
 .credit-empty {
-  padding: 18px 6px;
+  padding: 20px 6px;
   text-align: center;
 }
 
 .credit-empty__title {
   display: block;
-  font-size: 12.5px;
+  font-size: $fs-12;
   font-weight: 600;
-  color: #46536b;
+  color: $ink-2;
 }
 
 .credit-empty__text {
   display: block;
-  margin-top: 4px;
-  font-size: 10.5px;
+  margin-top: 5px;
+  font-size: $fs-10;
   line-height: 1.6;
-  color: #8a97ac;
+  color: $ink-3;
 }
 
 .credit-tip {
   padding: 12px 14px;
-  border-radius: 12px;
-  background-color: #f7f9fc;
-  border-left: 3px solid #2b5ce6;
+  border-radius: $r-md;
+  background-color: $surface-2;
+  border-left: 3px solid rgba(43, 92, 230, 0.5);
 }
 
 .credit-tip__title {
   display: block;
-  font-size: 12px;
+  font-size: $fs-12;
   font-weight: 700;
-  color: #16212f;
+  color: $ink-1;
 }
 
 .credit-tip__text {
   display: block;
-  margin-top: 4px;
-  font-size: 10.5px;
+  margin-top: 5px;
+  font-size: $fs-10;
   line-height: 1.65;
-  color: #8a97ac;
+  color: $ink-3;
 }

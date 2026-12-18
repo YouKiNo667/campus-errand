@@ -1,38 +1,54 @@
+@use './tokens' as *;
+
 .navbar {
+  position: relative;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 52px;
-  padding: 0 12px;
+  height: 54px;
+  padding: 0 14px;
   padding-top: env(safe-area-inset-top);
-  background-color: #ffffff;
-  position: relative;
-  z-index: 20;
+  background-color: $surface;
+  border-bottom: 1px solid $line;
 }
 
 .navbar--dark {
-  background-image: linear-gradient(140deg, #101e33 0%, #1b3b6f 100%);
+  background-image: radial-gradient(120% 160% at 88% -40%, rgba(111, 143, 240, 0.36), transparent 62%),
+    linear-gradient(140deg, #0e1b33, #1b3b6f);
+  border-bottom: none;
+  box-shadow: 0 8px 22px rgba(11, 20, 38, 0.16);
 }
 
 .navbar__back {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: rgba(255, 255, 255, 0.1);
-  flex-shrink: 0;
+  background-color: $surface-3;
+  @include tap(0.93);
+}
+
+.navbar--dark .navbar__back {
+  background-color: rgba(255, 255, 255, 0.12);
 }
 
 .navbar__arrow {
   width: 8px;
   height: 8px;
-  border-left: 2px solid #ffffff;
-  border-bottom: 2px solid #ffffff;
-  transform: rotate(45deg);
   margin-left: 3px;
+  border-left: 2px solid $ink-1;
+  border-bottom: 2px solid $ink-1;
   border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+.navbar--dark .navbar__arrow {
+  border-left-color: #ffffff;
+  border-bottom-color: #ffffff;
 }
 
 .navbar__center {
@@ -43,19 +59,27 @@
 }
 
 .navbar__title {
-  font-size: 15px;
+  font-size: $fs-16;
   font-weight: 700;
-  color: #ffffff;
   line-height: 1.25;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  letter-spacing: 0.3px;
+  color: $ink-1;
+  @include clamp-1;
+}
+
+.navbar--dark .navbar__title {
+  color: #ffffff;
 }
 
 .navbar__subtitle {
-  font-size: 10px;
-  color: rgba(255, 255, 255, 0.58);
+  font-size: $fs-10;
   line-height: 1.4;
+  color: $ink-3;
+  @include clamp-1;
+}
+
+.navbar--dark .navbar__subtitle {
+  color: rgba(255, 255, 255, 0.58);
 }
 
 .navbar__right {

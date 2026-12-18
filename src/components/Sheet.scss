@@ -1,3 +1,5 @@
+@use './tokens' as *;
+
 .sheet-root {
   position: relative;
   z-index: 900;
@@ -8,28 +10,31 @@
   right: auto;
   transform: translateX(-50%);
   width: 100%;
-  max-width: 430px;
-  animation: sheet-up 0.22s ease-out;
+  max-width: $shell-max;
+  animation: ds-sheet-up 0.26s $ease both;
 }
 
 .sheet__head {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding-bottom: 10px;
+  padding-bottom: 12px;
 }
 
 .sheet__subtitle {
   display: block;
-  margin-top: 3px;
-  font-size: 11px;
-  color: #8a97ac;
+  margin-top: 4px;
+  font-size: $fs-11;
+  line-height: 1.5;
+  color: $ink-3;
 }
 
 .sheet__close {
-  font-size: 12px;
-  color: #8a97ac;
-  padding: 2px 0 2px 8px;
+  flex-shrink: 0;
+  padding: 4px 0 4px 8px;
+  font-size: $fs-12;
+  color: $ink-3;
+  @include tap(0.94);
 }
 
 .sheet__body {
@@ -37,16 +42,7 @@
 }
 
 .sheet__footer {
-  padding-top: 12px;
-  border-top: 1px solid rgba(22, 33, 47, 0.07);
   margin-top: 8px;
-}
-
-@keyframes sheet-up {
-  from {
-    transform: translate(-50%, 100%);
-  }
-  to {
-    transform: translate(-50%, 0);
-  }
+  padding-top: 12px;
+  border-top: 1px solid $line;
 }

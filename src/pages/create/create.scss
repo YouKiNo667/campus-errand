@@ -1,75 +1,96 @@
+@use '../../components/design-system' as *;
+
 .create-page {
-  max-width: 430px;
-  margin: 0 auto;
-  padding-bottom: 92px;
+  padding-bottom: 104px;
 }
 
 .create-credit {
-  font-size: 11px;
+  font-size: $fs-11;
   font-weight: 600;
   color: #dbe6ff;
+  @include tabular;
 }
 
 .create-body {
-  padding: 12px 16px 0;
+  padding: 12px $gutter 0;
 }
 
+// ---------- 红线提示 ----------
 .notice-card {
-  padding: 14px;
-  border-radius: 16px;
-  background-image: linear-gradient(140deg, #101e33, #1d3a6b);
-  box-shadow: 0 12px 26px rgba(16, 30, 51, 0.2);
+  position: relative;
+  padding: 15px;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: $shadow-dark;
+  @include dark-surface(#101e3a, #1d3a6b);
+}
+
+.notice-card::after {
+  content: '';
+  position: absolute;
+  right: -50px;
+  top: -60px;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 70%);
+  pointer-events: none;
 }
 
 .notice-card__title {
   display: block;
-  font-size: 12.5px;
+  font-size: $fs-13;
   font-weight: 700;
+  letter-spacing: 0.3px;
   color: #ffffff;
 }
 
 .notice-card__list {
-  margin-top: 8px;
+  margin-top: 9px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .notice-card__item {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .notice-card__dot {
+  flex-shrink: 0;
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background-color: #7fa2ff;
+  background-color: #8fb0ff;
+  box-shadow: 0 0 0 3px rgba(143, 176, 255, 0.16);
 }
 
 .notice-card__text {
-  font-size: 10.5px;
-  color: rgba(255, 255, 255, 0.75);
+  font-size: $fs-11;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.76);
 }
 
 .blocked-card {
   margin-top: 12px;
-  padding: 11px 13px;
-  border-radius: 12px;
-  font-size: 11.5px;
+  padding: 12px 13px;
+  border-radius: $r-md;
+  font-size: $fs-11;
   line-height: 1.6;
-  color: #a52a3d;
-  background-color: #fdecee;
-  border-left: 3px solid #d22c42;
+  color: $danger-700;
+  background-color: $danger-50;
+  border-left: 3px solid rgba(217, 43, 69, 0.7);
 }
 
+// ---------- 表单区块 ----------
 .form-section {
   margin-top: 12px;
   padding: 16px;
-  border-radius: 16px;
-  background-color: #ffffff;
-  box-shadow: 0 10px 26px rgba(17, 34, 64, 0.06);
+  border-radius: 18px;
+  background-color: $surface;
+  box-shadow: $shadow-card;
 }
 
 .type-grid {
@@ -81,116 +102,126 @@
 .type-cell {
   flex: 1;
   padding: 12px 6px;
-  border-radius: 13px;
+  border-radius: 14px;
   text-align: center;
-  background-color: #f5f7fb;
+  background-color: $surface-2;
   border: 1.5px solid transparent;
+  @include tap(0.97);
 }
 
 .type-cell--active {
-  background-color: rgba(43, 92, 230, 0.07);
-  border-color: rgba(43, 92, 230, 0.45);
+  background-color: $brand-50;
+  border-color: rgba(43, 92, 230, 0.42);
+  box-shadow: 0 6px 16px rgba(43, 92, 230, 0.12);
 }
 
 .type-cell__glyph {
-  width: 34px;
-  height: 34px;
-  margin: 0 auto 6px;
-  border-radius: 11px;
+  width: 36px;
+  height: 36px;
+  margin: 0 auto 7px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: $fs-12;
   font-weight: 700;
   color: #ffffff;
-  background-image: linear-gradient(140deg, #2b5ce6, #6f8ff0);
+  background-image: linear-gradient(140deg, $brand-500, #6f8ff0);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  transition: background-image $dur $ease;
 }
 
 .type-cell--active .type-cell__glyph {
-  background-image: linear-gradient(140deg, #17306b, #2b5ce6);
+  background-image: linear-gradient(140deg, $brand-600, $brand-500);
 }
 
 .type-cell__label {
   display: block;
-  font-size: 12px;
+  font-size: $fs-12;
   font-weight: 600;
-  color: #46536b;
+  color: $ink-2;
+  transition: color $dur $ease;
 }
 
 .type-cell--active .type-cell__label {
-  color: #2b5ce6;
+  color: $brand-600;
 }
 
 .type-hint {
   display: block;
   margin-top: 10px;
-  font-size: 10.5px;
+  font-size: $fs-11;
   line-height: 1.6;
-  color: #8a97ac;
+  color: $ink-3;
 }
 
 .field__error {
-  min-height: 14px;
-  font-size: 10.5px;
+  min-height: 15px;
+  font-size: $fs-10;
   line-height: 1.5;
-  color: #d22c42;
+  color: $danger-500;
 }
 
 .input--error {
-  background-color: #fdecee !important;
-  border: 1px solid rgba(210, 44, 66, 0.35);
+  background-color: $danger-50 !important;
+  border-color: rgba(217, 43, 69, 0.35);
 }
 
 .inline-tip {
   display: block;
-  font-size: 10px;
-  line-height: 1.6;
-  color: #a8680a;
-  background-color: #fff8f0;
-  padding: 6px 8px;
+  margin-top: 4px;
+  padding: 7px 9px;
   border-radius: 8px;
+  font-size: $fs-10;
+  line-height: 1.6;
+  color: $warn-500;
+  background-color: $warn-50;
 }
 
 .map-link {
-  font-size: 10.5px;
-  color: #2b5ce6;
+  font-size: $fs-10;
   font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 8px;
-  background-color: rgba(43, 92, 230, 0.08);
+  color: $brand-500;
+  padding: 4px 9px;
+  border-radius: $r-pill;
+  background-color: $brand-50;
+  @include tap(0.95);
 }
 
 .geo-note {
-  margin-top: 6px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  background-color: #eef7f3;
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: $r-sm;
+  background-color: $ok-50;
 }
 
 .geo-note__text {
   display: block;
-  font-size: 10.5px;
-  color: #0e8f6b;
+  font-size: $fs-10;
   font-weight: 600;
+  color: $ok-500;
 }
 
 .geo-note__sub {
   display: block;
   margin-top: 2px;
   font-size: 9.5px;
-  color: #7aa89a;
+  color: rgba(15, 143, 109, 0.66);
 }
 
 .try-redline {
   margin-top: 8px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  font-size: 10.5px;
-  color: #a52a3d;
-  background-color: #fdf0f2;
-  border: 1px dashed rgba(210, 44, 66, 0.35);
+  padding: 9px 11px;
+  border-radius: $r-sm;
+  font-size: $fs-10;
+  line-height: 1.5;
+  color: $danger-700;
+  background-color: $danger-50;
+  border: 1px dashed rgba(217, 43, 69, 0.34);
+  @include tap(0.99);
 }
 
+// ---------- 商品清单 ----------
 .goods-editor {
   display: flex;
   flex-direction: column;
@@ -205,6 +236,7 @@
 
 .goods-row__name {
   flex: 1;
+  min-width: 0;
 }
 
 .goods-row__qty {
@@ -213,167 +245,188 @@
 }
 
 .goods-row__remove {
-  font-size: 10.5px;
-  color: #d22c42;
-  padding: 0 4px;
+  flex-shrink: 0;
+  padding: 6px 4px;
+  font-size: $fs-10;
+  color: $danger-500;
 }
 
 .goods-add {
-  padding: 9px;
-  border-radius: 10px;
+  padding: 10px;
+  border-radius: $r-md;
   text-align: center;
-  font-size: 11px;
-  color: #2b5ce6;
-  background-color: rgba(43, 92, 230, 0.06);
-  border: 1px dashed rgba(43, 92, 230, 0.3);
+  font-size: $fs-11;
+  font-weight: 600;
+  color: $brand-500;
+  background-color: $brand-50;
+  border: 1px dashed rgba(43, 92, 230, 0.28);
+  @include tap(0.99);
 }
 
+// ---------- 时限 / 悬赏 ----------
 .deadline-preview {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-top: 10px;
-  padding: 9px 11px;
-  border-radius: 10px;
-  background-color: #f7f9fc;
+  padding: 11px 12px;
+  border-radius: $r-md;
+  background-color: $surface-2;
 }
 
 .deadline-preview__value {
-  font-size: 12px;
+  font-size: $fs-12;
   font-weight: 700;
-  color: #16212f;
+  color: $ink-1;
+  @include tabular;
 }
 
 .bounty-box {
   margin-top: 10px;
-  padding: 6px 0;
+  padding: 4px 0;
 }
 
 .stepper__ctrl {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 14px;
-  margin-bottom: 10px;
+  gap: 18px;
+  margin-bottom: 12px;
 }
 
 .stepper__btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
-  color: #2b5ce6;
-  background-color: rgba(43, 92, 230, 0.1);
+  font-size: $fs-20;
+  font-weight: 500;
+  line-height: 1;
+  color: $brand-600;
+  background-color: $brand-50;
+  box-shadow: inset 0 0 0 1px rgba(43, 92, 230, 0.14);
+  @include tap(0.92);
 }
 
 .stepper__btn--off {
-  color: #b4bdcb;
-  background-color: #f1f4f9;
+  color: $ink-4;
+  background-color: $surface-3;
+  box-shadow: none;
+}
+
+.stepper__btn--off:active {
+  transform: none;
 }
 
 .bounty-box__value {
-  font-size: 28px;
-  font-weight: 800;
-  color: #c9821e;
-  letter-spacing: -0.5px;
+  min-width: 96px;
+  text-align: center;
+  @include numeric-xl($fs-32, $gold-500);
 }
 
 .credit-note {
   display: block;
-  margin-top: 8px;
-  font-size: 10.5px;
+  margin-top: 9px;
+  font-size: $fs-10;
   line-height: 1.6;
-  color: #8a97ac;
+  color: $ink-3;
 }
 
 .credit-note--sub {
-  color: #b4bdcb;
+  margin-top: 3px;
+  color: $ink-4;
 }
 
+// ---------- 校验与风险 ----------
 .error-card {
   margin-top: 12px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background-color: #fdecee;
-  border-left: 3px solid #d22c42;
+  padding: 13px 14px;
+  border-radius: $r-md;
+  background-color: $danger-50;
+  border-left: 3px solid rgba(217, 43, 69, 0.7);
 }
 
 .error-card__title {
   display: block;
-  font-size: 12px;
+  margin-bottom: 5px;
+  font-size: $fs-12;
   font-weight: 700;
-  color: #a52a3d;
-  margin-bottom: 4px;
+  color: $danger-700;
 }
 
 .error-card__item {
   display: block;
-  font-size: 10.5px;
-  line-height: 1.6;
-  color: #a52a3d;
+  font-size: $fs-10;
+  line-height: 1.7;
+  color: $danger-700;
 }
 
 .flag-card {
   margin-top: 12px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background-color: #fff8f0;
-  border-left: 3px solid #e8a33d;
+  padding: 13px 14px;
+  border-radius: $r-md;
+  background-color: $warn-50;
+  border-left: 3px solid rgba(196, 127, 23, 0.6);
 }
 
 .flag-card__title {
   display: block;
-  font-size: 12px;
+  margin-bottom: 5px;
+  font-size: $fs-12;
   font-weight: 700;
-  color: #8d6d43;
-  margin-bottom: 4px;
+  color: $gold-700;
 }
 
 .flag-card__item {
   display: block;
-  font-size: 10.5px;
-  line-height: 1.6;
-  color: #8d6d43;
+  font-size: $fs-10;
+  line-height: 1.7;
+  color: $gold-700;
 }
 
 .create-tip {
   margin-top: 12px;
-  padding: 10px 12px;
-  font-size: 10px;
+  padding: 4px 2px;
+  font-size: $fs-10;
   line-height: 1.7;
-  color: #8a97ac;
+  color: $ink-3;
 }
 
 .create-bottom-space {
-  height: 20px;
+  height: 24px;
 }
 
+// ---------- 底部发布栏 ----------
 .create-bar {
   position: fixed;
   left: 50%;
   bottom: 0;
   transform: translateX(-50%);
   width: 100%;
-  max-width: 430px;
+  max-width: $shell-max;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-  background-color: rgba(255, 255, 255, 0.98);
-  border-top: 1px solid rgba(22, 33, 47, 0.06);
-  box-shadow: 0 -8px 24px rgba(17, 34, 64, 0.08);
+  padding: 10px $gutter calc(10px + env(safe-area-inset-bottom));
+  background-color: rgba(255, 255, 255, 0.95);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid $line;
+  box-shadow: 0 -10px 28px rgba(15, 23, 41, 0.08);
   z-index: 500;
 }
 
 .create-bar__price {
-  font-size: 22px;
+  font-size: $fs-26;
   font-weight: 800;
-  color: #c9821e;
+  color: $gold-500;
+  letter-spacing: -0.6px;
+  @include tabular;
 }
 
 .create-bar__btn {
-  min-width: 132px;
+  min-width: 140px;
 }

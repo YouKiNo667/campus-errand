@@ -1,7 +1,9 @@
+@use './tokens' as *;
+
 .cancel-sheet {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   padding-bottom: 4px;
 }
 
@@ -9,54 +11,58 @@
   display: flex;
   gap: 10px;
   padding: 12px;
-  border-radius: 12px;
-  background-color: #f7f9fc;
+  border-radius: 14px;
+  background-color: $surface-2;
 }
 
 .cancel-block__index {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
   flex-shrink: 0;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: $fs-11;
   font-weight: 700;
   color: #ffffff;
-  background-color: #2b5ce6;
+  background-image: linear-gradient(140deg, $brand-500, $brand-400);
+  box-shadow: $shadow-brand-sm;
+  @include tabular;
 }
 
 .cancel-block__title {
   display: block;
-  font-size: 12.5px;
+  margin-bottom: 5px;
+  font-size: $fs-12;
   font-weight: 700;
-  color: #16212f;
-  margin-bottom: 4px;
+  letter-spacing: 0.2px;
+  color: $ink-1;
 }
 
 .cancel-block__text {
   display: block;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #46536b;
   margin-bottom: 6px;
+  font-size: $fs-12;
+  line-height: 1.6;
+  color: $ink-2;
 }
 
 .cancel-block__strong {
   display: block;
-  font-size: 13px;
+  margin-bottom: 5px;
+  font-size: $fs-13;
   font-weight: 700;
-  color: #d22c42;
-  margin-bottom: 4px;
+  line-height: 1.5;
+  color: $danger-700;
 }
 
 .cancel-block__sub {
   display: block;
-  font-size: 10.5px;
-  line-height: 1.6;
-  color: #8a97ac;
   margin-bottom: 4px;
+  font-size: $fs-10;
+  line-height: 1.6;
+  color: $ink-3;
 }
 
 .photo-upload {
@@ -64,56 +70,59 @@
   align-items: center;
   gap: 10px;
   margin: 8px 0;
-  padding: 10px;
-  border-radius: 10px;
-  border: 1px dashed rgba(43, 92, 230, 0.35);
-  background-color: #ffffff;
+  padding: 11px;
+  border-radius: $r-md;
+  border: 1px dashed rgba(43, 92, 230, 0.32);
+  background-color: $surface;
+  @include tap(0.99);
 }
 
 .photo-upload--on {
-  border-color: rgba(14, 143, 107, 0.5);
-  background-color: rgba(14, 143, 107, 0.06);
+  border-color: rgba(15, 143, 109, 0.5);
+  background-color: $ok-50;
 }
 
 .photo-upload__box {
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: $r-sm;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
-  color: #2b5ce6;
-  background-color: rgba(43, 92, 230, 0.08);
-  flex-shrink: 0;
+  font-size: $fs-18;
+  color: $brand-500;
+  background-color: $brand-50;
 }
 
 .photo-upload--on .photo-upload__box {
-  color: #0e8f6b;
-  background-color: rgba(14, 143, 107, 0.12);
+  color: $ok-500;
+  background-color: rgba(15, 143, 109, 0.12);
 }
 
 .photo-upload__title {
   display: block;
-  font-size: 11.5px;
+  font-size: $fs-11;
   font-weight: 600;
-  color: #16212f;
+  color: $ink-1;
 }
 
 .photo-upload__sub {
   display: block;
-  font-size: 10px;
-  color: #8a97ac;
+  margin-top: 2px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: $ink-3;
 }
 
 .cancel-check {
   display: block;
   margin-top: 6px;
-  font-size: 10.5px;
-  color: #d22c42;
+  font-size: $fs-10;
   line-height: 1.5;
+  color: $danger-500;
 }
 
 .cancel-check--ok {
-  color: #0e8f6b;
+  color: $ok-500;
 }

@@ -1,11 +1,14 @@
+@use './tokens' as *;
+
+// 深色状态卡内的进度：白蓝色系，保证在深底上可读
 .steps {
-  padding: 4px 0 2px;
+  padding: 2px 0 0;
 }
 
 .steps__track {
   position: relative;
   height: 4px;
-  margin: 0 8px;
+  margin: 0 10px;
 }
 
 .steps__base {
@@ -15,7 +18,7 @@
   top: 0;
   height: 4px;
   border-radius: 2px;
-  background-color: #e8edf5;
+  background-color: rgba(255, 255, 255, 0.16);
 }
 
 .steps__fill {
@@ -24,12 +27,14 @@
   top: 0;
   height: 4px;
   border-radius: 2px;
-  background-image: linear-gradient(90deg, #2b5ce6, #6f8ff0);
-  transition: width 0.3s ease;
+  background-image: linear-gradient(90deg, #7ea2ff, #dbe7ff);
+  box-shadow: 0 0 10px rgba(126, 162, 255, 0.45);
+  transition: width $dur-slow $ease;
 }
 
 .steps--cancelled .steps__fill {
-  background-image: linear-gradient(90deg, #9aa5b6, #c0c8d4);
+  background-image: linear-gradient(90deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.5));
+  box-shadow: none;
 }
 
 .steps__cols {
@@ -39,50 +44,73 @@
 }
 
 .step {
-  width: 42px;
+  width: 44px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .step__dot {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background-color: #ffffff;
-  border: 2px solid #d5dce8;
+  background-color: rgba(16, 30, 58, 0.9);
+  border: 2px solid rgba(255, 255, 255, 0.34);
+  transition: background-color $dur $ease, border-color $dur $ease, box-shadow $dur $ease;
 }
 
 .step__dot--done {
-  background-color: #2b5ce6;
-  border-color: #2b5ce6;
+  background-color: #cfe0ff;
+  border-color: #cfe0ff;
 }
 
 .step__dot--current {
-  box-shadow: 0 0 0 4px rgba(43, 92, 230, 0.16);
+  border-color: #ffffff;
+  background-color: #ffffff;
+  animation: step-pulse 2s $ease infinite;
 }
 
 .steps--cancelled .step__dot--done {
-  background-color: #9aa5b6;
-  border-color: #9aa5b6;
+  background-color: rgba(255, 255, 255, 0.5);
+  border-color: rgba(255, 255, 255, 0.5);
 }
 
 .step__label {
   font-size: 9.5px;
-  color: #a3adbd;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.48);
   white-space: nowrap;
 }
 
 .step__label--done {
-  color: #46536b;
+  color: rgba(255, 255, 255, 0.86);
   font-weight: 600;
 }
 
 .steps__cancelled {
   display: block;
-  margin-top: 10px;
-  font-size: 11px;
-  color: #8a97ac;
+  margin-top: 12px;
+  font-size: $fs-11;
   text-align: center;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+@keyframes step-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.34);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(255, 255, 255, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step__dot--current {
+    animation: none;
+    box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.2);
+  }
 }

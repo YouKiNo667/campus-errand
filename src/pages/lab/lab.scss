@@ -1,159 +1,190 @@
+@use '../../components/design-system' as *;
+
 .lab-page {
-  max-width: 430px;
-  margin: 0 auto;
+  padding-bottom: 12px;
 }
 
 .lab-count {
-  font-size: 11px;
+  font-size: $fs-11;
+  font-weight: 600;
   color: #dbe6ff;
+  @include tabular;
 }
 
 .lab-body {
-  padding: 12px 16px 28px;
+  padding: 12px $gutter 28px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
 .lab-intro {
-  padding: 14px;
-  border-radius: 16px;
-  background-image: linear-gradient(145deg, #101e33, #1d3a6b);
-  box-shadow: 0 12px 26px rgba(16, 30, 51, 0.2);
+  position: relative;
+  padding: 15px;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: $shadow-dark;
+  @include dark-surface(#101e3a, #1d3a6b);
+}
+
+.lab-intro::after {
+  content: '';
+  position: absolute;
+  right: -56px;
+  top: -64px;
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 70%);
+  pointer-events: none;
 }
 
 .lab-intro__title {
   display: block;
-  font-size: 13px;
+  font-size: $fs-13;
   font-weight: 700;
+  letter-spacing: 0.3px;
   color: #ffffff;
 }
 
 .lab-intro__text {
   display: block;
-  margin-top: 5px;
-  font-size: 10.5px;
+  margin-top: 6px;
+  font-size: $fs-11;
   line-height: 1.7;
   color: rgba(255, 255, 255, 0.72);
 }
 
+// ---------- 数据总览 ----------
 .lab-stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px;
-  border-radius: 16px;
-  background-color: #ffffff;
-  box-shadow: 0 10px 26px rgba(17, 34, 64, 0.06);
+  padding: 4px;
+  border-radius: 18px;
+  background-color: $surface;
+  box-shadow: $shadow-card;
 }
 
 .lab-stat {
-  width: calc(33.33% - 6px);
-  padding: 6px 0;
+  width: 33.33%;
+  padding: 11px 4px;
   text-align: center;
+}
+
+.lab-stat:nth-child(n + 4) {
+  border-top: 1px solid $line;
 }
 
 .lab-stat__num {
   display: block;
-  font-size: 19px;
+  font-size: $fs-20;
   font-weight: 800;
-  color: #16212f;
+  letter-spacing: -0.4px;
+  color: $ink-1;
+  @include tabular;
 }
 
 .lab-stat__num--ok {
-  color: #0e8f6b;
+  color: $ok-500;
 }
 
 .lab-stat__label {
   display: block;
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 9.5px;
-  color: #8a97ac;
+  color: $ink-3;
 }
 
+// ---------- 工具卡 ----------
 .lab-card {
   padding: 16px;
-  border-radius: 16px;
-  background-color: #ffffff;
-  box-shadow: 0 10px 26px rgba(17, 34, 64, 0.06);
+  border-radius: 18px;
+  background-color: $surface;
+  box-shadow: $shadow-card;
 }
 
 .lab-card__title {
   display: block;
-  font-size: 13.5px;
+  font-size: $fs-14;
   font-weight: 700;
-  color: #16212f;
+  letter-spacing: 0.2px;
+  color: $ink-1;
 }
 
 .lab-card__desc {
   display: block;
-  margin-top: 5px;
-  font-size: 10.5px;
-  line-height: 1.65;
-  color: #8a97ac;
+  margin-top: 6px;
+  font-size: $fs-10;
+  line-height: 1.7;
+  color: $ink-3;
 }
 
 .lab-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .lab-output {
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background-color: #f7f9fc;
-  border-left: 3px solid #2b5ce6;
+  margin-top: 11px;
+  padding: 11px 12px;
+  border-radius: $r-md;
+  background-color: $surface-2;
+  border-left: 3px solid rgba(43, 92, 230, 0.6);
+  animation: ds-in $dur $ease both;
 }
 
 .lab-output__line {
   display: block;
-  font-size: 10.5px;
-  line-height: 1.7;
-  color: #46536b;
+  font-size: $fs-10;
+  line-height: 1.75;
+  color: $ink-2;
 }
 
+// ---------- 五态自检 ----------
 .demo-grid {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .demo-option {
   width: calc(33.33% - 6px);
-  padding: 9px 6px;
-  border-radius: 11px;
+  padding: 10px 6px;
+  border-radius: $r-md;
   text-align: center;
-  background-color: #f5f7fb;
+  background-color: $surface-2;
   border: 1.5px solid transparent;
+  @include tap(0.96);
 }
 
 .demo-option--active {
-  background-color: rgba(43, 92, 230, 0.07);
-  border-color: rgba(43, 92, 230, 0.45);
+  background-color: $brand-50;
+  border-color: rgba(43, 92, 230, 0.4);
+  box-shadow: 0 6px 16px rgba(43, 92, 230, 0.1);
 }
 
 .demo-option__label {
   display: block;
-  font-size: 12px;
+  font-size: $fs-12;
   font-weight: 700;
-  color: #46536b;
+  color: $ink-2;
 }
 
 .demo-option--active .demo-option__label {
-  color: #2b5ce6;
+  color: $brand-600;
 }
 
 .demo-option__hint {
   display: block;
   margin-top: 2px;
   font-size: 9px;
-  color: #a3adbd;
+  color: $ink-4;
 }
 
+// ---------- 订单快捷入口 ----------
 .lab-orders {
   margin-top: 10px;
   display: flex;
@@ -165,65 +196,67 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px;
-  border-radius: 12px;
-  background-color: #f7f9fc;
+  padding: 11px;
+  border-radius: $r-md;
+  background-color: $surface-2;
+  @include tap(0.99);
 }
 
 .lab-order__no {
-  font-size: 10px;
-  color: #a3adbd;
+  font-size: 9.5px;
+  color: $ink-4;
+  @include tabular;
 }
 
 .lab-order__stage {
-  font-size: 10px;
-  font-weight: 600;
-  color: #2b5ce6;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: $brand-500;
 }
 
 .lab-order__title {
   display: block;
-  margin-top: 1px;
-  font-size: 11.5px;
+  margin-top: 2px;
+  font-size: $fs-11;
   font-weight: 600;
-  color: #16212f;
   line-height: 1.4;
+  color: $ink-1;
 }
 
 .lab-order__meta {
   display: block;
   margin-top: 2px;
   font-size: 9.5px;
-  color: #8a97ac;
+  color: $ink-3;
 }
 
 .lab-empty {
   margin-top: 10px;
-  padding: 18px;
-  border-radius: 12px;
+  padding: 20px;
+  border-radius: $r-md;
   text-align: center;
-  background-color: #f7f9fc;
-  border: 1px dashed rgba(22, 33, 47, 0.1);
+  background-color: $surface-2;
+  border: 1px dashed $line-strong;
 }
 
 .lab-empty__text {
   display: block;
-  font-size: 12px;
-  color: #46536b;
+  font-size: $fs-12;
+  color: $ink-2;
 }
 
 .lab-empty__hint {
   display: block;
   margin-top: 4px;
-  font-size: 10px;
-  color: #a3adbd;
+  font-size: $fs-10;
+  color: $ink-3;
 }
 
 .lab-tip {
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 11px 12px;
+  border-radius: $r-md;
   font-size: 9.5px;
   line-height: 1.7;
-  color: #8a97ac;
-  background-color: #f7f9fc;
+  color: $ink-3;
+  background-color: $surface-2;
 }

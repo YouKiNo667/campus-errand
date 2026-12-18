@@ -1,138 +1,162 @@
+@use '../../components/design-system' as *;
+
 .order-page {
-  max-width: 430px;
-  margin: 0 auto;
-  padding-bottom: 132px;
+  padding-bottom: 148px;
 }
 
 .order-copy {
-  font-size: 11px;
+  font-size: $fs-11;
+  font-weight: 600;
   color: #dbe6ff;
+  padding: 4px 2px;
 }
 
 .order-body {
-  padding: 12px 16px 0;
+  padding: 12px $gutter 0;
 }
 
+// ---------- 状态英雄区 ----------
 .status-hero {
+  position: relative;
   padding: 16px;
-  border-radius: 18px;
-  background-image: linear-gradient(150deg, #101e33, #17306b 62%, #214a91);
-  box-shadow: 0 14px 30px rgba(16, 30, 51, 0.24);
-  color: #ffffff;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: $shadow-dark;
+  @include dark-surface(#0d1a30, #1c3a71);
+}
+
+.status-hero::after {
+  content: '';
+  position: absolute;
+  top: -80px;
+  right: -70px;
+  width: 190px;
+  height: 190px;
+  border-radius: 50%;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 70%);
+  pointer-events: none;
 }
 
 .status-hero--danger {
-  background-image: linear-gradient(150deg, #3a1220, #6d1f33 62%, #9c2b44);
+  background-image: radial-gradient(120% 90% at 90% -10%, rgba(255, 150, 160, 0.28), transparent 58%),
+    linear-gradient(150deg, #33101c, #6d2133 62%, #96304a);
 }
 
 .status-hero__label {
-  font-size: 19px;
+  font-size: $fs-20;
   font-weight: 800;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.4px;
+  line-height: 1.25;
+  color: #ffffff;
 }
 
 .status-hero__abn {
-  font-size: 11px;
-  font-weight: 600;
-  color: #ffd9a1;
+  padding: 3px 8px;
+  border-radius: $r-pill;
+  font-size: $fs-10;
+  font-weight: 700;
+  color: #ffe0b0;
+  background-color: rgba(232, 163, 61, 0.2);
 }
 
 .status-hero__hint {
   display: block;
-  margin-top: 4px;
-  font-size: 11px;
+  margin-top: 5px;
+  font-size: $fs-11;
   line-height: 1.5;
-  color: rgba(255, 255, 255, 0.68);
+  color: rgba(255, 255, 255, 0.66);
 }
 
 .status-hero__time {
-  text-align: right;
   flex-shrink: 0;
+  padding-left: 10px;
+  text-align: right;
 }
 
 .status-hero__countdown {
   display: block;
-  font-size: 13px;
+  font-size: $fs-13;
   font-weight: 700;
-  color: #cfe0ff;
+  color: #d5e4ff;
+  @include tabular;
 }
 
 .status-hero__countdown--danger {
-  color: #ffc2cc;
+  color: #ffc3cf;
 }
 
 .status-hero__deadline {
   display: block;
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 9.5px;
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.52);
+  @include tabular;
 }
 
 .status-hero__progress {
-  margin-top: 14px;
-  padding: 10px 4px;
-  border-radius: 12px;
+  margin-top: 16px;
+  padding: 12px 6px 10px;
+  border-radius: 14px;
   background-color: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
-.inline-alert {
-  margin-top: 10px;
-  padding: 9px 11px;
-  border-radius: 9px;
-  font-size: 10.5px;
-  line-height: 1.6;
+.status-hero .inline-alert {
   color: #ffe2bd;
   background-color: rgba(232, 163, 61, 0.16);
-  border-left: 3px solid #e8a33d;
+  border-left-color: rgba(232, 163, 61, 0.8);
 }
 
-.inline-alert--danger {
-  color: #ffd3da;
+.status-hero .inline-alert--danger {
+  color: #ffd6dd;
   background-color: rgba(226, 90, 112, 0.18);
-  border-left-color: #f2748a;
+  border-left-color: rgba(242, 116, 138, 0.8);
 }
 
+// ---------- 通用信息卡 ----------
 .detail-card {
   margin-top: 12px;
   padding: 16px;
-  border-radius: 16px;
-  background-color: #ffffff;
-  box-shadow: 0 10px 26px rgba(17, 34, 64, 0.06);
+  border-radius: 18px;
+  background-color: $surface;
+  box-shadow: $shadow-card;
+  animation: ds-in $dur-slow $ease both;
 }
 
 .detail-card__type {
-  font-size: 10.5px;
+  font-size: $fs-10;
   font-weight: 600;
-  color: #46536b;
+  color: $ink-2;
 }
 
 .detail-card__no {
-  font-size: 10px;
-  color: #a3adbd;
+  font-size: $fs-10;
+  color: $ink-4;
+  @include tabular;
 }
 
 .detail-card__title {
   display: block;
-  margin-top: 2px;
-  font-size: 15px;
+  margin-top: 3px;
+  font-size: $fs-15;
   font-weight: 700;
-  color: #16212f;
   line-height: 1.4;
+  color: $ink-1;
 }
 
 .detail-card__desc {
   display: block;
   margin-top: 10px;
-  padding: 9px 11px;
-  border-radius: 9px;
-  background-color: #f7f9fc;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: #46536b;
+  padding: 10px 12px;
+  border-radius: $r-md;
+  background-color: $surface-2;
+  font-size: $fs-11;
+  line-height: 1.65;
+  color: $ink-2;
 }
 
 .kv-list {
-  margin-top: 10px;
+  margin-top: 8px;
 }
 
 .kv {
@@ -140,7 +164,7 @@
   align-items: flex-start;
   gap: 12px;
   padding: 9px 0;
-  border-bottom: 1px solid rgba(22, 33, 47, 0.05);
+  border-bottom: 1px solid $line;
 }
 
 .kv:last-child {
@@ -148,79 +172,83 @@
 }
 
 .kv__key {
-  width: 74px;
   flex-shrink: 0;
-  font-size: 11px;
-  color: #8a97ac;
+  width: 78px;
+  font-size: $fs-11;
+  line-height: 1.55;
+  color: $ink-3;
 }
 
 .kv__value {
   flex: 1;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: #16212f;
+  min-width: 0;
+  font-size: $fs-11;
+  line-height: 1.55;
+  color: $ink-1;
   text-align: right;
+  @include tabular;
 }
 
 .kv__value--gold {
-  color: #c9821e;
+  color: $gold-500;
   font-weight: 700;
 }
 
 .kv__value--danger {
-  color: #d22c42;
+  color: $danger-500;
   font-weight: 700;
 }
 
 .goods-list {
   margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background-color: #f7f9fc;
+  padding: 11px 12px;
+  border-radius: $r-md;
+  background-color: $surface-2;
 }
 
 .goods-list__title {
   display: block;
-  font-size: 11px;
+  margin-bottom: 5px;
+  font-size: $fs-11;
   font-weight: 700;
-  color: #46536b;
-  margin-bottom: 4px;
+  color: $ink-2;
 }
 
 .goods-list__item {
   display: block;
-  font-size: 10.5px;
+  font-size: $fs-10;
   line-height: 1.7;
-  color: #6b7789;
+  color: $ink-2;
 }
 
 .p1-tag {
   padding: 3px 9px;
-  border-radius: 9px;
+  border-radius: $r-pill;
   font-size: 9.5px;
   font-weight: 600;
-  color: #8a97ac;
-  background-color: #f1f4f9;
+  color: $ink-3;
+  background-color: $surface-3;
 }
 
 .p1-note {
   display: block;
   margin-top: 10px;
-  font-size: 10px;
+  font-size: $fs-10;
   line-height: 1.6;
-  color: #a3adbd;
+  color: $ink-3;
 }
 
 .credit-req-pill {
-  color: #2b5ce6;
-  background-color: rgba(43, 92, 230, 0.1);
+  color: $brand-600;
+  background-color: $brand-50;
 }
 
+// ---------- 证据链 ----------
 .photo-grid {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 12px;
-  flex-wrap: wrap;
 }
 
 .photo {
@@ -229,9 +257,9 @@
 
 .photo__img {
   height: 78px;
-  border-radius: 10px;
-  background-image: linear-gradient(150deg, #dfe7f3, #f2f6fc);
-  border: 1px dashed rgba(43, 92, 230, 0.25);
+  border-radius: $r-md;
+  background-image: linear-gradient(150deg, #e3ebf8, #f5f8fd);
+  border: 1px dashed rgba(43, 92, 230, 0.24);
   display: flex;
   align-items: flex-start;
   justify-content: flex-end;
@@ -240,93 +268,257 @@
 
 .photo__badge {
   font-size: 8.5px;
-  color: #8a97ac;
-  background-color: rgba(255, 255, 255, 0.8);
+  color: $ink-3;
+  background-color: rgba(255, 255, 255, 0.86);
   padding: 1px 5px;
   border-radius: 5px;
 }
 
 .photo__label {
   display: block;
-  margin-top: 5px;
-  font-size: 10.5px;
+  margin-top: 6px;
+  font-size: $fs-10;
   font-weight: 600;
-  color: #16212f;
+  color: $ink-1;
 }
 
 .photo__note {
   display: block;
   font-size: 9.5px;
-  color: #8a97ac;
   line-height: 1.45;
+  color: $ink-3;
+  @include clamp-2;
 }
 
 .photo__time {
   display: block;
   margin-top: 2px;
   font-size: 9px;
-  color: #b4bdcb;
+  color: $ink-4;
+  @include tabular;
 }
 
 .photo-empty {
   margin-top: 10px;
-  padding: 14px;
-  border-radius: 10px;
+  padding: 16px;
+  border-radius: $r-md;
   text-align: center;
-  font-size: 11px;
-  color: #a3adbd;
-  background-color: #f7f9fc;
-  border: 1px dashed rgba(22, 33, 47, 0.1);
+  font-size: $fs-11;
+  line-height: 1.6;
+  color: $ink-3;
+  background-color: $surface-2;
+  border: 1px dashed $line-strong;
 }
 
+// ---------- 取消与判责 ----------
 .cancel-record {
-  border-top: 3px solid #d22c42;
+  border-top: 3px solid rgba(217, 43, 69, 0.75);
 }
 
 .cancel-record__pill {
-  color: #a52a3d;
-  background-color: #fdecee;
+  color: $danger-700;
+  background-color: $danger-50;
 }
 
 .verdict-list {
   margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background-color: #f7f9fc;
+  padding: 11px 12px;
+  border-radius: $r-md;
+  background-color: $surface-2;
 }
 
 .verdict-list__item {
   display: block;
-  font-size: 10.5px;
-  line-height: 1.7;
-  color: #6b7789;
+  font-size: $fs-10;
+  line-height: 1.75;
+  color: $ink-2;
 }
 
 .verdict-warn {
   margin-top: 10px;
-  padding: 9px 11px;
-  border-radius: 9px;
-  background-color: #fff8f0;
+  padding: 10px 12px;
+  border-radius: $r-sm;
+  background-color: $warn-50;
 }
 
 .verdict-warn__item {
   display: block;
-  font-size: 10.5px;
-  line-height: 1.6;
-  color: #8d6d43;
+  font-size: $fs-10;
+  line-height: 1.65;
+  color: $gold-700;
 }
 
-.rate-note {
+// ---------- 申诉 ----------
+.appeal-card {
+  border-top: 3px solid rgba(43, 92, 230, 0.7);
+}
+
+.appeal-card__pill {
+  color: $info-500;
+  background-color: $info-50;
+}
+
+.rating-hold {
+  margin-top: 10px;
+  padding: 11px 12px;
+  border-radius: $r-md;
+  background-color: $warn-50;
+  border-left: 3px solid rgba(196, 127, 23, 0.6);
+}
+
+.rating-hold--revoked {
+  background-color: $ok-50;
+  border-left-color: rgba(15, 143, 109, 0.6);
+}
+
+.rating-hold--confirmed {
+  background-color: $danger-50;
+  border-left-color: rgba(217, 43, 69, 0.6);
+}
+
+.rating-hold__title {
+  display: block;
+  font-size: $fs-12;
+  font-weight: 700;
+  color: $gold-700;
+}
+
+.rating-hold__text {
+  display: block;
+  margin-top: 4px;
+  font-size: $fs-10;
+  line-height: 1.6;
+  color: $gold-700;
+}
+
+.rating-hold__note {
+  display: block;
+  margin-top: 4px;
+  font-size: 9.5px;
+  color: $ink-3;
+}
+
+.appeal-record {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: $r-md;
+  background-color: $surface-2;
+  border-left: 3px solid rgba(196, 127, 23, 0.72);
+}
+
+.appeal-record--upheld {
+  border-left-color: rgba(15, 143, 109, 0.72);
+}
+
+.appeal-record--rejected {
+  border-left-color: rgba(217, 43, 69, 0.72);
+}
+
+.appeal-record__title {
+  font-size: $fs-12;
+  font-weight: 700;
+  color: $ink-1;
+}
+
+.appeal-status {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: $r-xs;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.appeal-status--pending {
+  color: $warn-500;
+  background-color: $warn-50;
+}
+
+.appeal-status--upheld {
+  color: $ok-500;
+  background-color: $ok-50;
+}
+
+.appeal-status--rejected {
+  color: $danger-700;
+  background-color: $danger-50;
+}
+
+.appeal-record__reason {
   display: block;
   margin-top: 6px;
-  font-size: 10.5px;
+  font-size: $fs-10;
   line-height: 1.6;
-  color: #8a97ac;
+  color: $ink-2;
+}
+
+.appeal-record__result {
+  display: block;
+  margin-top: 6px;
+  font-size: $fs-10;
+  line-height: 1.6;
+  color: $brand-500;
+}
+
+.appeal-record--upheld .appeal-record__result {
+  color: $ok-500;
+}
+
+.appeal-record--rejected .appeal-record__result {
+  color: $danger-700;
+}
+
+.appeal-record__resolution {
+  display: block;
+  margin-top: 4px;
+  font-size: 9.5px;
+  color: $ink-3;
+}
+
+.appeal-demo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px dashed $line-strong;
+}
+
+.appeal-demo__label {
+  font-size: 9.5px;
+  color: $ink-3;
+}
+
+.appeal-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 11px 12px;
+  border-radius: $r-md;
+  background-color: $brand-50;
+  border: 1px dashed rgba(43, 92, 230, 0.28);
+}
+
+.appeal-entry__text {
+  flex: 1;
+  font-size: $fs-10;
+  line-height: 1.55;
+  color: $brand-600;
+}
+
+// ---------- 评价 ----------
+.rate-note {
+  display: block;
+  margin-top: 8px;
+  font-size: $fs-10;
+  line-height: 1.6;
+  color: $ink-3;
 }
 
 .rating-form,
 .rating-view {
-  margin-top: 10px;
+  margin-top: 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -339,58 +531,66 @@
 }
 
 .star {
-  font-size: 18px;
-  color: #d5dce8;
+  font-size: $fs-18;
   line-height: 1;
+  color: #d8dfeb;
+  transition: color $dur-fast $ease, transform $dur-fast $ease;
 }
 
 .star--on {
   color: #f0a51e;
+  text-shadow: 0 2px 6px rgba(240, 165, 30, 0.3);
 }
 
 .stars--input .star {
-  font-size: 24px;
+  font-size: $fs-26;
+  padding: 2px;
+}
+
+.stars--input .star:active {
+  transform: scale(0.9);
 }
 
 .rating-comment {
   display: block;
-  font-size: 11.5px;
+  font-size: $fs-12;
   line-height: 1.6;
-  color: #46536b;
+  color: $ink-2;
 }
 
 .rating-self {
   display: block;
-  font-size: 10.5px;
-  color: #0e8f6b;
+  font-size: $fs-10;
+  color: $ok-500;
 }
 
 .rating-result {
   display: block;
-  padding: 7px 9px;
-  border-radius: 8px;
-  font-size: 10.5px;
+  padding: 8px 10px;
+  border-radius: $r-sm;
+  font-size: $fs-10;
   font-weight: 600;
-  color: #0e8f6b;
-  background-color: rgba(14, 143, 107, 0.08);
+  color: $ok-500;
+  background-color: $ok-50;
 }
 
 .rating-other {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px dashed rgba(22, 33, 47, 0.08);
+  border-top: 1px dashed $line-strong;
 }
 
 .rating-other__title {
   display: block;
   margin-bottom: 6px;
-  font-size: 11.5px;
+  font-size: $fs-11;
   font-weight: 700;
-  color: #46536b;
+  color: $ink-2;
 }
 
+// ---------- 时间线 ----------
 .timeline {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .timeline__item {
@@ -410,27 +610,32 @@
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background-color: #d5dce8;
   flex-shrink: 0;
+  background-color: #d8dfeb;
+  box-shadow: 0 0 0 3px rgba(216, 223, 235, 0.28);
 }
 
 .timeline__dot--success {
-  background-color: #0e8f6b;
+  background-color: $ok-500;
+  box-shadow: 0 0 0 3px rgba(15, 143, 109, 0.16);
 }
 
 .timeline__dot--warn {
-  background-color: #e8a33d;
+  background-color: $gold-500;
+  box-shadow: 0 0 0 3px rgba(196, 127, 23, 0.16);
 }
 
 .timeline__dot--danger {
-  background-color: #d22c42;
+  background-color: $danger-500;
+  box-shadow: 0 0 0 3px rgba(217, 43, 69, 0.16);
 }
 
 .timeline__line {
   flex: 1;
   width: 1px;
   min-height: 30px;
-  background-color: rgba(22, 33, 47, 0.08);
+  margin: 3px 0;
+  background-color: $line-strong;
 }
 
 .timeline__content {
@@ -438,38 +643,41 @@
 }
 
 .timeline__title {
-  font-size: 12px;
+  font-size: $fs-12;
   font-weight: 600;
-  color: #16212f;
+  color: $ink-1;
 }
 
 .timeline__detail {
   display: block;
-  margin-top: 2px;
-  font-size: 10.5px;
-  line-height: 1.55;
-  color: #6b7789;
+  margin-top: 3px;
+  font-size: $fs-10;
+  line-height: 1.6;
+  color: $ink-2;
 }
 
 .order-bottom-space {
-  height: 20px;
+  height: 24px;
 }
 
+// ---------- 底部操作栏 ----------
 .order-actions {
   position: fixed;
   left: 50%;
   bottom: 0;
   transform: translateX(-50%);
   width: 100%;
-  max-width: 430px;
-  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-  background-color: rgba(255, 255, 255, 0.98);
-  border-top: 1px solid rgba(22, 33, 47, 0.06);
-  box-shadow: 0 -8px 24px rgba(17, 34, 64, 0.08);
-  z-index: 500;
+  max-width: $shell-max;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 10px $gutter calc(10px + env(safe-area-inset-bottom));
+  background-color: rgba(255, 255, 255, 0.96);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid $line;
+  box-shadow: 0 -10px 28px rgba(15, 23, 41, 0.08);
+  z-index: 500;
 }
 
 .action-row {
@@ -480,10 +688,11 @@
 .action-hint {
   font-size: 9.5px;
   line-height: 1.5;
-  color: #8a97ac;
+  color: $ink-3;
   text-align: center;
 }
 
+// ---------- 取消结果弹层 ----------
 .cancel-result {
   display: flex;
   flex-direction: column;
@@ -491,12 +700,12 @@
 }
 
 .cancel-result__headline {
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-size: 13px;
+  padding: 11px 12px;
+  border-radius: $r-md;
+  font-size: $fs-13;
   font-weight: 700;
-  color: #a52a3d;
-  background-color: #fdecee;
+  color: $danger-700;
+  background-color: $danger-50;
 }
 
 .cancel-result__grid {
@@ -506,54 +715,56 @@
 
 .cancel-result__cell {
   flex: 1;
-  padding: 10px 6px;
-  border-radius: 10px;
+  padding: 11px 6px;
+  border-radius: $r-md;
   text-align: center;
-  background-color: #f7f9fc;
+  background-color: $surface-2;
 }
 
 .cancel-result__num {
   display: block;
-  font-size: 17px;
+  font-size: $fs-18;
   font-weight: 800;
-  color: #16212f;
+  color: $ink-1;
+  @include tabular;
 }
 
 .cancel-result__label {
   display: block;
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 9.5px;
-  color: #8a97ac;
+  color: $ink-3;
 }
 
 .cancel-result__mine {
-  font-size: 11.5px;
+  font-size: $fs-11;
   font-weight: 600;
-  color: #46536b;
+  color: $ink-2;
 }
 
 .cancel-result__title {
   display: block;
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size: $fs-11;
   font-weight: 700;
-  color: #16212f;
+  color: $ink-1;
 }
 
 .cancel-result__item {
   display: block;
-  font-size: 10.5px;
-  line-height: 1.65;
-  color: #6b7789;
+  font-size: $fs-10;
+  line-height: 1.7;
+  color: $ink-2;
 }
 
 .cancel-result__foot {
   display: block;
-  font-size: 10px;
+  font-size: $fs-10;
   line-height: 1.6;
-  color: #a3adbd;
+  color: $ink-3;
 }
 
+// ---------- 报异常弹层 ----------
 .report-sheet {
   display: flex;
   flex-direction: column;
@@ -562,248 +773,92 @@
 }
 
 .report-sheet__label {
-  font-size: 12px;
+  font-size: $fs-12;
   font-weight: 600;
-  color: #16212f;
+  color: $ink-1;
 }
 
 .order-missing {
-  margin: 40px 16px;
-  padding: 24px 16px;
-  border-radius: 16px;
+  margin: 40px $gutter;
+  padding: 26px 18px;
+  border-radius: 18px;
   text-align: center;
-  background-color: #ffffff;
-  box-shadow: 0 10px 26px rgba(17, 34, 64, 0.06);
+  background-color: $surface;
+  box-shadow: $shadow-card;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
 .order-missing__title {
-  font-size: 14px;
+  font-size: $fs-14;
   font-weight: 700;
-  color: #16212f;
+  color: $ink-1;
 }
 
 .order-missing__text {
-  font-size: 11px;
+  font-size: $fs-11;
   line-height: 1.6;
-  color: #8a97ac;
+  color: $ink-3;
 }
 
 .cancel-check {
   display: block;
-  font-size: 10.5px;
-  color: #d22c42;
+  font-size: $fs-10;
   line-height: 1.5;
+  color: $danger-500;
 }
 
 .cancel-check--ok {
-  color: #0e8f6b;
+  color: $ok-500;
 }
 
+// 证据上传占位（与 CancelSheet 共用视觉）
 .photo-upload {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px;
-  border-radius: 10px;
-  border: 1px dashed rgba(43, 92, 230, 0.35);
-  background-color: #ffffff;
+  padding: 11px;
+  border-radius: $r-md;
+  border: 1px dashed rgba(43, 92, 230, 0.32);
+  background-color: $surface;
+  @include tap(0.99);
 }
 
 .photo-upload--on {
-  border-color: rgba(14, 143, 107, 0.5);
-  background-color: rgba(14, 143, 107, 0.06);
+  border-color: rgba(15, 143, 109, 0.5);
+  background-color: $ok-50;
 }
 
 .photo-upload__box {
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: $r-sm;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
-  color: #2b5ce6;
-  background-color: rgba(43, 92, 230, 0.08);
-  flex-shrink: 0;
+  font-size: $fs-18;
+  color: $brand-500;
+  background-color: $brand-50;
 }
 
 .photo-upload--on .photo-upload__box {
-  color: #0e8f6b;
-  background-color: rgba(14, 143, 107, 0.12);
+  color: $ok-500;
+  background-color: rgba(15, 143, 109, 0.12);
 }
 
 .photo-upload__title {
   display: block;
-  font-size: 11.5px;
+  font-size: $fs-11;
   font-weight: 600;
-  color: #16212f;
+  color: $ink-1;
 }
 
 .photo-upload__sub {
   display: block;
-  font-size: 10px;
-  color: #8a97ac;
-}
-
-.section-title {
-  font-size: 13px;
-}
-
-.appeal-card {
-  border-top: 3px solid #2b5ce6;
-}
-
-.appeal-card__pill {
-  color: #1b54c8;
-  background-color: #e9f1ff;
-}
-
-.rating-hold {
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background-color: #fff8f0;
-  border-left: 3px solid #e8a33d;
-}
-
-.rating-hold--revoked {
-  background-color: #eef7f3;
-  border-left-color: #0e8f6b;
-}
-
-.rating-hold--confirmed {
-  background-color: #fdecee;
-  border-left-color: #d22c42;
-}
-
-.rating-hold__title {
-  display: block;
-  font-size: 12px;
-  font-weight: 700;
-  color: #8d6d43;
-}
-
-.rating-hold__text {
-  display: block;
-  margin-top: 3px;
-  font-size: 10.5px;
-  line-height: 1.6;
-  color: #8d6d43;
-}
-
-.rating-hold__note {
-  display: block;
-  margin-top: 4px;
-  font-size: 10px;
-  color: #a3adbd;
-}
-
-.appeal-record {
-  margin-top: 10px;
-  padding: 11px 12px;
-  border-radius: 11px;
-  background-color: #f7f9fc;
-  border-left: 3px solid #c9821e;
-}
-
-.appeal-record--upheld {
-  border-left-color: #0e8f6b;
-}
-
-.appeal-record--rejected {
-  border-left-color: #d22c42;
-}
-
-.appeal-record__title {
-  font-size: 12px;
-  font-weight: 700;
-  color: #16212f;
-}
-
-.appeal-status {
-  padding: 2px 8px;
-  border-radius: 8px;
+  margin-top: 2px;
   font-size: 9.5px;
-  font-weight: 700;
-}
-
-.appeal-status--pending {
-  color: #a8680a;
-  background-color: #fff4e0;
-}
-
-.appeal-status--upheld {
-  color: #0e8f6b;
-  background-color: rgba(14, 143, 107, 0.12);
-}
-
-.appeal-status--rejected {
-  color: #a52a3d;
-  background-color: #fdecee;
-}
-
-.appeal-record__reason {
-  display: block;
-  margin-top: 5px;
-  font-size: 10.5px;
-  line-height: 1.6;
-  color: #46536b;
-}
-
-.appeal-record__result {
-  display: block;
-  margin-top: 5px;
-  font-size: 10.5px;
-  line-height: 1.6;
-  color: #2b5ce6;
-}
-
-.appeal-record--upheld .appeal-record__result {
-  color: #0e8f6b;
-}
-
-.appeal-record--rejected .appeal-record__result {
-  color: #a52a3d;
-}
-
-.appeal-record__resolution {
-  display: block;
-  margin-top: 4px;
-  font-size: 10px;
-  color: #8a97ac;
-}
-
-.appeal-demo {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 9px;
-  padding-top: 8px;
-  border-top: 1px dashed rgba(22, 33, 47, 0.08);
-}
-
-.appeal-demo__label {
-  font-size: 9.5px;
-  color: #a3adbd;
-}
-
-.appeal-entry {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background-color: #f2f6ff;
-  border: 1px dashed rgba(43, 92, 230, 0.3);
-}
-
-.appeal-entry__text {
-  flex: 1;
-  font-size: 10.5px;
-  line-height: 1.55;
-  color: #1b54c8;
+  line-height: 1.5;
+  color: $ink-3;
 }

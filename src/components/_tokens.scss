@@ -1,0 +1,156 @@
+// ============================================================
+// 校园可信代办 · 设计令牌（唯一来源）
+// 颜色 / 字阶 / 圆角 / 阴影 / 间距 / 动效
+// 页面与组件只引用这里的变量与 mixin，不再写魔法值
+// ============================================================
+
+// ---------- 主色与中性色 ----------
+$ink-1: #0f1729; // 正文主色
+$ink-2: #475467; // 次级正文
+$ink-3: #8a94a6; // 辅助说明
+$ink-4: #b7c0d0; // 占位 / 禁用
+
+$surface: #ffffff;
+$surface-2: #f7f9fd; // 卡内浅底
+$surface-3: #eef2f9; // 中性填充
+$bg: #f3f5fa; // 页面底色
+
+$line: rgba(15, 23, 41, 0.07);
+$line-strong: rgba(15, 23, 41, 0.12);
+$line-dark: rgba(255, 255, 255, 0.14);
+
+// ---------- 语义色板 ----------
+$brand-50: #eef3ff;
+$brand-100: #dbe5ff;
+$brand-400: #5b82f0;
+$brand-500: #2b5ce6;
+$brand-600: #1f47c2;
+$brand-900: #101e3a;
+
+$gold-50: #fff6e6;
+$gold-500: #c47f17;
+$gold-700: #8a5a0c;
+
+$ok-50: #e8f7f1;
+$ok-500: #0f8f6d;
+
+$warn-50: #fff4e2;
+$warn-500: #b26a00;
+
+$danger-50: #fdeef1;
+$danger-500: #d92b45;
+$danger-700: #a11f36;
+
+$info-50: #edf3ff;
+$info-500: #1b54c8;
+
+// ---------- 字号阶梯（375 设计稿 px）----------
+$fs-10: 10px;
+$fs-11: 11px;
+$fs-12: 12px;
+$fs-13: 13px;
+$fs-14: 14px;
+$fs-15: 15px;
+$fs-16: 16px;
+$fs-18: 18px;
+$fs-20: 20px;
+$fs-26: 26px;
+$fs-32: 32px;
+
+$lh-tight: 1.25;
+$lh-snug: 1.45;
+$lh-base: 1.6;
+
+// ---------- 圆角 ----------
+$r-xs: 6px;
+$r-sm: 10px;
+$r-md: 12px;
+$r-lg: 16px;
+$r-xl: 20px;
+$r-2xl: 24px;
+$r-pill: 999px;
+
+// ---------- 间距栅格（4 的倍数）----------
+$sp-1: 4px;
+$sp-2: 8px;
+$sp-3: 12px;
+$sp-4: 16px;
+$sp-5: 20px;
+$sp-6: 24px;
+$sp-7: 28px;
+$sp-8: 32px;
+
+// 页面左右安全边距：375 宽下正文 343
+$gutter: 16px;
+$shell-max: 430px;
+
+// ---------- 阴影 ----------
+$shadow-xs: 0 1px 2px rgba(15, 23, 41, 0.05);
+$shadow-card: 0 6px 20px rgba(15, 23, 41, 0.06);
+$shadow-raise: 0 12px 30px rgba(15, 23, 41, 0.1);
+$shadow-brand: 0 10px 24px rgba(43, 92, 230, 0.24);
+$shadow-brand-sm: 0 6px 14px rgba(43, 92, 230, 0.2);
+$shadow-dark: 0 16px 36px rgba(11, 20, 38, 0.26);
+
+// ---------- 动效 ----------
+$ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+$dur-fast: 120ms;
+$dur: 180ms;
+$dur-slow: 240ms;
+
+// ---------- Mixin ----------
+@mixin card($pad: $sp-4) {
+  background-color: $surface;
+  border-radius: $r-lg;
+  box-shadow: $shadow-card;
+  padding: $pad;
+}
+
+@mixin tap($scale: 0.98) {
+  transition: transform $dur-fast $ease, opacity $dur-fast $ease, box-shadow $dur $ease,
+    background-color $dur $ease, border-color $dur $ease;
+
+  &:active {
+    transform: scale($scale);
+    opacity: 0.92;
+  }
+}
+
+@mixin tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+// 深色头图：底部主渐变 + 两处柔光，避免死板纯色
+@mixin dark-surface($from: #101e3a, $to: #1d3a72) {
+  background-image: radial-gradient(120% 90% at 88% -10%, rgba(111, 143, 240, 0.42), transparent 60%),
+    radial-gradient(80% 70% at 4% 108%, rgba(43, 92, 230, 0.38), transparent 62%),
+    linear-gradient(150deg, $from, $to);
+  color: #ffffff;
+}
+
+@mixin numeric-xl($size: 32px, $color: $gold-500) {
+  font-size: $size;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.6px;
+  color: $color;
+  @include tabular;
+}
+
+@mixin hairline-top {
+  border-top: 1px solid $line;
+}
+
+@mixin clamp-1 {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@mixin clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
