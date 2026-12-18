@@ -137,6 +137,8 @@ export default function Index() {
       ? '待取件'
       : orderStage === 'OPEN'
       ? '待接单'
+      : orderStage === 'DISPUTED'
+      ? '争议处理中'
       : '已结束'
 
   return (

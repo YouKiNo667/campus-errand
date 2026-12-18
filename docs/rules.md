@@ -11,7 +11,7 @@
 | 维度 | 实现位置 | 关键口径 |
 | --- | --- | --- |
 | 需求类型 | `services/constants.ts`、`services/validation.ts` | 仅 `takeout / purchase / deliver`，历史 `express` 迁移为 `deliver` |
-| 状态机 | `services/state-machine.ts` | 22 条显式合法转移，非法转移统一拒绝并给字段级文案 |
+| 状态机 | `services/state-machine.ts` | 29 条显式合法转移（含 DISPUTED），非法转移统一拒绝并给字段级文案 |
 | 取消判责 | `services/cancellation.ts` | 附录 A 规则 1→10 顺序短路，输出唯一责任方 |
 | 双身份信用 | `services/credit.ts` | 两套分、两套流水、双日上限、幂等、0–100 钳制 |
 | 信用门槛 | `services/validation.ts` | 档位枚举 0/80/85/90/95，默认 80，发布与接单两侧校验 |
@@ -43,7 +43,7 @@
 | `queue` | `takeout` | 食堂排队打饭属于代取外卖 |
 | `takeout / purchase / deliver` | 原样 | 幂等 |
 
-旧状态映射：`PENDING→OPEN`、`DELIVERED→CONFIRMING`、`COMPLETED→DONE`、`ABNORMAL→CANCELLED`（并挂 `anomaly.pending=true` 待复核）。
+旧状态映射：`PENDING→OPEN`、`DELIVERED→CONFIRMING`、`COMPLETED→DONE`、`ABNORMAL→DISPUTED`（挂 `anomaly.pending=true`、`fromStage=CONFIRMING` 待复核）。
 
 ### 1.1 地址红线（QA 回归：楼下 / 房号不能绕过）
 
@@ -61,10 +61,11 @@
 ### 2.1 阶段
 
 `OPEN 待接单 → ACCEPTED 已接单 → PICKED 已取件 → DELIVERING 配送中 → DELIVERED 已送达 → CONFIRMING 待确认 → DONE 已完成`
-终态：`DONE`、`CANCELLED`。
+异常进入 `DISPUTED 争议中`（等待仲裁），终态：`DONE`、`CANCELLED`。
 
 - **`DELIVERED` ≠ 完成**：跑腿员点「送达」只进入 `DELIVERED`，系统立即自动进入 `CONFIRMING`，必须发单方确认（或 24h 自动确认）才 `DONE`。
-- 异常（超时 / 爽约 / 损坏 / 丢失 / 争议中）是叠加在阶段上的 `anomaly` 标记，**不新增阶段**，只有仲裁动作能改变阶段。
+- **异常不是「原地标记」而是显式阶段**：`raise_anomaly` 把订单从 `ACCEPTED / PICKED / DELIVERING / DELIVERED / CONFIRMING` 推进到 `DISPUTED`，记录 `anomaly.fromStage`；只有 `resolveAnomaly` 能裁决为取消、恢复履约或挂起复核。
+- `DISPUTED` 属于「进行中」分区并排在最前，**永远不会被 24h 自动确认**。
 
 ### 2.2 全部合法转移
 
@@ -75,23 +76,30 @@
 | 3 | ACCEPTED | `runner_pick` | PICKED | 跑腿员 | 取件留证 |
 | 4 | ACCEPTED | `poster_cancel` | CANCELLED | 发单方 | 发单方 −2 |
 | 5 | ACCEPTED | `runner_cancel` | **OPEN** | 跑腿员 | 跑腿员 −3，订单回到待接单 |
-| 6 | ACCEPTED | `raise_anomaly` | ACCEPTED | 双方 | 叠加异常，阶段不变 |
+| 6 | ACCEPTED | `raise_anomaly` | **DISPUTED** | 双方 | 爽约 / 失联进入争议中 |
 | 7 | ACCEPTED | `arbitration_cancel` | CANCELLED | 系统 | 异常仲裁后取消 |
 | 8 | PICKED | `runner_start_delivery` | DELIVERING | 跑腿员 | — |
 | 9 | PICKED | `poster_cancel` | CANCELLED | 发单方 | 发单方 −3，需说明 |
 | 10 | PICKED | `runner_cancel` | CANCELLED | 跑腿员 | 跑腿员 −5，必须图片 |
-| 11 | PICKED | `raise_anomaly` | PICKED | 双方 | 损坏/丢失叠加 |
+| 11 | PICKED | `raise_anomaly` | **DISPUTED** | 双方 | 损坏 / 丢失进入争议中 |
 | 12 | PICKED | `arbitration_cancel` | CANCELLED | 系统 | — |
 | 13 | DELIVERING | `runner_delivered` | DELIVERED | 跑腿员 | 必须送达照片 |
-| 14 | DELIVERING | `raise_anomaly` | DELIVERING | 双方 | 配送中唯一出口 |
+| 14 | DELIVERING | `raise_anomaly` | **DISPUTED** | 双方 | 配送中唯一出口 |
 | 15 | DELIVERING | `arbitration_cancel` | CANCELLED | 系统 | — |
 | 16 | DELIVERED | `system_pending_confirm` | CONFIRMING | 系统 | 自动，开始 24h 倒计时 |
-| 17 | DELIVERED | `raise_anomaly` | DELIVERED | 发单方 | 未收到 / 有问题 |
+| 17 | DELIVERED | `raise_anomaly` | **DISPUTED** | 发单方 | 未收到 / 有问题 |
 | 18 | CONFIRMING | `poster_confirm` | DONE | 发单方 | 唯一完成入口（人工） |
-| 19 | CONFIRMING | `system_auto_confirm` | DONE | 系统 | 送达满 24h |
-| 20 | CONFIRMING | `raise_anomaly` | CONFIRMING | 发单方 | 订单保持待确认 |
+| 19 | CONFIRMING | `system_auto_confirm` | DONE | 系统 | 送达满 24h，争议单跳过 |
+| 20 | CONFIRMING | `raise_anomaly` | **DISPUTED** | 发单方 | 未收到进入争议中，停止自动确认 |
 | 21 | CONFIRMING | `arbitration_cancel` | CANCELLED | 系统 | 未收到申诉成立 |
 | 22 | CONFIRMING | `arbitration_close` | CONFIRMING | 系统 | 证据不足维持待确认 |
+| 23 | DISPUTED | `arbitration_cancel` | CANCELLED | 系统 | 责任方成立，取消 + 扣分 / 赔付 |
+| 24 | DISPUTED | `arbitration_close` | DISPUTED | 系统 | 证据不足，挂起复核（不自动确认） |
+| 25 | DISPUTED | `arbitration_resume_accepted` | ACCEPTED | 系统 | 判非跑腿员责任，恢复履约 |
+| 26 | DISPUTED | `arbitration_resume_picked` | PICKED | 系统 | 同上（已取件） |
+| 27 | DISPUTED | `arbitration_resume_delivering` | DELIVERING | 系统 | 同上（配送中） |
+| 28 | DISPUTED | `arbitration_resume_confirming` | CONFIRMING | 系统 | 同上（待确认） |
+| 29 | DISPUTED | `dispute_escalate` | DISPUTED | 系统 | 超 48h 未裁决 → `escalated` 升级 |
 
 ### 2.3 非法转移拒绝行为与文案
 
@@ -115,7 +123,8 @@
 ### 2.4 24 小时自动确认
 
 - 倒计时截止 = `deliveredAt + 24h`；判定 `now >= deadline` 才触发（差 1 分钟不触发）。
-- **跳过条件（QA 阻断修复）**：`anomaly.pending = true`、存在 `PENDING` 申诉、或评价挂起中的订单一律不自动确认，也不结算 `order_done` / `on_time_bonus`；订单保持 `CONFIRMING` 等待人工确认或仲裁。
+- **跳过条件（QA 修复）**：`DISPUTED` 阶段的订单一律不自动确认；`anomaly.pending`、存在 `PENDING` 申诉、评价挂起中的订单同样跳过，也不结算 `order_done` / `on_time_bonus`。
+- **争议单行为**：保持 `DISPUTED` 待处理；超过 `DISPUTE_ESCALATE_HOURS = 48h` 未裁决时，`escalateDisputes` 打 `anomaly.escalated = true` 升级人工，仍不自动确认、不结算。
 - 自动确认后 `autoConfirmed = true`，**不发**发单方「主动确认 +1」，跑腿员照常结算完成分。
 
 ---
@@ -155,7 +164,7 @@
 | A.2-4 | `item_issue` 且阶段 ≥ PICKED | 有图 → RUNNER；无图 → PENDING_REVIEW | −3 / 0 | CANCELLED / 不变 |
 | A.2-5 | ACCEPTED | 发起方 | 发单方 −2 / 跑腿员 −3 | CANCELLED / OPEN |
 | A.2-6 | PICKED | 发起方 | 发单方 −3 / 跑腿员 −5 | CANCELLED |
-| A.2-7 | DELIVERING 异常流 | 命中 2/3 按规则；否则 NONE | 0 / 0 | CANCELLED（争议未决标记） |
+| A.2-7 | DELIVERING 异常流 | 先进 `DISPUTED`，再按 2/3 裁决；否则 NONE | 0 / 0 | 裁决为 CANCELLED 或恢复履约 |
 | A.2-8 | 未收到申诉成立（仲裁） | RUNNER | −10 | CANCELLED（全额退还悬赏） |
 | A.2-9 | 7 日内第 3 次起 ACCEPTED 阶段发单方取消 | 叠加 | 额外 −2 | — |
 | A.2-10 | 兜底 | NEEDS_REVIEW | 0 / 0 | CANCELLED |
@@ -182,7 +191,22 @@
 - 提交内容：原因 code + 文字 ≥15 字 + 图片 1–3 张。
 - 状态机：`PENDING → UPHELD（冲正）/ REJECTED（维持）`。
 - 提交后扣分立即生效，流水 `status = pending_appeal`；成立后写 `appeal_reversal` 冲正流水（`delta = +原值`），原流水保留并标 `reversed`；驳回则恢复 `effective`。
+- **可申诉范围（QA 修复）**：只有 `appliedDelta < 0` 的扣分流水（取消扣分、差评扣分、判责处罚）可申诉；`confirm_on_time`、`order_done`、`review_good` 等正向加分**不可申诉**。
+  - `openAppeal` 只收集该身份在当单的负向流水；没有负向流水的订单返回 `APPEAL_NOT_ALLOWED`「该订单没有可申诉的扣分记录（正向加分不可申诉）」。
+  - `resolveAppeal` 只冲正负向流水；`reverseLedger` 对正向流水直接返回 `APPEAL_NOT_ALLOWED`，双重兜底。
 - 疑似恶意评价的申诉见 §4.6（`kind = 'rating'`）。
+
+### 3.6 争议裁决路径（DISPUTED）
+
+`resolveAnomaly(state, { orderId, responsible, reason, note, compensation? })`，输入责任方 + 原因，输出固定三段并把订单落位：
+
+| 步骤 | 行为 |
+| --- | --- |
+| 1. 前置校验 | 订单必须是 `DISPUTED`，否则 `ILLEGAL_TRANSITION` |
+| 2. 冲正 | 非责任方的暂扣（同单 `appliedDelta < 0`）通过 `reverseLedger` 原路退回，写入 `disposition.reversals` |
+| 3. 判责扣分 | 责任方按原因落账：超时 → `runner_timeout_fault` −3；损坏 → `damage_confirmed` −3；送错 / 未收到 / 丢失 → `not_delivered_confirmed` −10；发单方责任 → `poster_info_fault` −2 |
+| 4. 落位 | 责任方成立 → `arbitration_cancel` → `CANCELLED`（送错 / 未收到全额退还悬赏）；非责任方 → 按 `anomaly.fromStage` 恢复 `ACCEPTED / PICKED / DELIVERING / CONFIRMING` 继续履约；证据不足 → `arbitration_close` 留在 `DISPUTED` 待复核 |
+| 5. 超时升级 | `escalateDisputes(state, now)`：`DISPUTED` 超 48h 未裁决 → 打 `escalated` 标记，仍不自动确认 |
 
 ---
 
@@ -224,7 +248,7 @@
 | `cancel_after_pickup` | PICKED 阶段取消 | −3 |
 | `poster_info_fault` | 判责：信息有误 / 失联 | −2 |
 | `false_address_hit` | 虚假地址 / 恶意不收货 | −8 |
-| `review_bad_poster` | 被跑腿员评 1–2 星（对称补齐，附录 B 未单列） | −2 |
+| `review_bad_poster` | 被跑腿员评 1–2 星（附录 B.3 v1.2） | −2 |
 | `no_fault_cancel` | 无责取消 | 0 |
 | `review_given` | 主动评价跑腿员 | 0 |
 
@@ -285,7 +309,7 @@
 ## 7. 列表分区（R-02 / R-03）
 
 - 唯一归属函数 `sectionOfStage(stage)`：
-  - 进行中 = `OPEN / ACCEPTED / PICKED / DELIVERING / DELIVERED / CONFIRMING`
+  - 进行中 = `OPEN / ACCEPTED / PICKED / DELIVERING / DELIVERED / CONFIRMING / DISPUTED`
   - 已完成 = `DONE / CANCELLED`
 - `buildOrderSections(orders, { view, now, expanded })` 返回两个分区、页头计数（进行中 / 已完成 / 完成单 / 已取消 / 待评价 / 超时 / 收入）、折叠状态与占位标记。
 - 排序：
@@ -325,7 +349,8 @@
 | `rateOrder(state, { orderId, by, stars, tags?, comment?, now })` | — | `{ state, order, targetDelta, selfDelta, ratingHeld }` | `RATING_NOT_ALLOWED` `ALREADY_RATED` `NOT_PARTICIPANT` |
 | `resolveRatingHold(state, { orderId, malicious, note, now })` | 平台复核疑似评价 | `{ state, order, ledgerIds }` | `ORDER_NOT_FOUND` `APPEAL_NOT_PENDING` |
 | `raiseAnomaly(state, { orderId, by, kind, claim, evidence?, now })` | — | `{ state, order }` | `EVIDENCE_REQUIRED` `ANOMALY_PENDING` `CANCEL_NOT_ALLOWED` |
-| `resolveAnomaly(state, { orderId, responsible, reason, note, now, compensation? })` | 仲裁入口 | `{ state, order, verdict, record? }` | `ORDER_NOT_FOUND` `ILLEGAL_TRANSITION` |
+| `resolveAnomaly(state, { orderId, responsible, reason, note, now, compensation? })` | 争议单裁决入口，仅 `DISPUTED` 可用 | `{ state, order, verdict, record?, reversals[] }` | `ORDER_NOT_FOUND` `ILLEGAL_TRANSITION` `APPEAL_NOT_ALLOWED` |
+| `escalateDisputes(state, now)` | 争议超时升级（48h） | `{ state, escalated[] }` | 无 |
 | `setCreditRequirement(state, { orderId, posterId, value, now })` | — | `{ state, order }` | `CREDIT_REQUIREMENT_LOCKED` `CREDIT_REQUIREMENT_INVALID` `NOT_PARTICIPANT` |
 
 ### 9.2 校验（`src/services/validation.ts`）
@@ -377,7 +402,8 @@
 | `summaryText(counts, view)` | 页头文案，与分区数量一致 |
 | `ordersOfPoster` / `ordersOfRunner` / `openOrders` | 身份过滤 |
 | `canAcceptCard(order, score, now)` | 大厅卡片是否可接 |
-| `isOverdue` / `remainingMinutes` / `orderFlags` | 超时与待确认标记 |
+| `isOverdue` / `remainingMinutes` / `orderFlags` | 超时、待确认、争议与升级标记 |
+| `disputedOrders(orders)` | 争议待处理队列（按上报时间升序） |
 
 ### 9.6 迁移（`src/services/migration.ts`）
 
@@ -397,10 +423,10 @@ import { useErrandState, errandActions, errandHelpers } from '../../store/errand
 | --- | --- |
 | `useErrandState()` | React hook，订阅新数据层（独立 storage key `campus_errand_rules_v3`） |
 | `getErrandState()` / `subscribeErrand(fn)` | 非 hook 用法 |
-| `errandActions.publishOrder / acceptOrder / pickOrder / startDelivery / markDelivered / confirmOrder / autoConfirm / cancelOrder / rateOrder / raiseAnomaly / resolveAnomaly / submitAppeal / resolveAppeal / resolveRatingHold / setCreditRequirement` | 包装领域函数并持久化，返回同一个 `RuleResult` |
+| `errandActions.publishOrder / acceptOrder / pickOrder / startDelivery / markDelivered / confirmOrder / autoConfirm / cancelOrder / rateOrder / raiseAnomaly / resolveAnomaly / escalateDisputes / submitAppeal / resolveAppeal / resolveRatingHold / setCreditRequirement` | 包装领域函数并持久化，返回同一个 `RuleResult` |
 | `errandActions.importLegacy(legacy, now)` | 导入旧 store 状态并完成类型迁移，返回迁移报告 |
 | `errandActions.resetDemo()` / `clearOrders()` | 重置演示数据 / 清空订单保留信用 |
-| `errandHelpers.posterSections / runnerSections / hall / credits / creditHistory / account / accounts / order` | 页面取数便捷函数；`account(userId)` 只返回当前账号两套分 |
+| `errandHelpers.posterSections / runnerSections / hall / credits / creditHistory / account / accounts / disputes / order` | 页面取数便捷函数；`account(userId)` 只返回当前账号两套分，`disputes()` 给仲裁台 |
 
 ### 9.8 错误码与提示文案
 
@@ -430,7 +456,7 @@ import { useErrandState, errandActions, errandHelpers } from '../../store/errand
 | `EVIDENCE_REQUIRED` | 取件后取消需上传物品状态照片，并填写至少 10 字说明 |
 | `APPEAL_WINDOW_CLOSED` | 已超过 24 小时申诉时限，无法申诉 |
 | `APPEAL_ALREADY_SUBMITTED` | 该订单你已申诉过，仅可申诉 1 次 |
-| `APPEAL_NOT_ALLOWED` | 当前订单不可申诉（仅已取消、未收到争议或已完成 24 小时内的订单可申诉） |
+| `APPEAL_NOT_ALLOWED` | 该订单没有可申诉的扣分记录（正向加分不可申诉） |
 | `APPEAL_NOT_PENDING` | 该申诉已处理，无法重复处理 |
 | `ALREADY_RATED` | 你已评价过该订单 |
 | `RATING_NOT_ALLOWED` | 订单未完成，暂不可评价 |
@@ -461,16 +487,18 @@ npx tsc --noEmit
 npm run build:h5
 ```
 
-### 10.2 覆盖范围（60 个用例）
+### 10.2 覆盖范围（65 个用例）
 
 金额上下限（3/100 边界、2/101 拒绝）、时限（15/1441、24h 与 22:00 冲突）、22:00 截单（21:00 / 21:50+30 / 22:30 / 06:59 / 07:00）、三类需求与 express 迁移、代买必填与代送必填、信用档位（0/80/85/90/95、88/105 拒绝）、门槛边界（95 可接 / 94 差 1 分）、发布与接单两侧校验、门槛锁定、完整状态链路、送达≠完成、非法转移（越级/越权/终态）、配送中取消拦截、24h 自动确认边界（差 1 分钟 / 满 24 小时）、重复确认、送达照片必填、并发接单与幂等、自接自单/超时/冻结/夜间拦截、取消规则 A.2-1～A.2-10（含 15 分钟宽限边界、损坏证据不足、7 日第 3 次叠加）、申诉（受理 / 冲正 / 超时 / 重复）、仲裁未收到 −10 与全额赔付、信用幂等、日上限（+6 / +4）、钳制（0 / 100）、双身份隔离、对账、互评只改被评方、分区归属与排序/折叠/占位、超时置顶、三段式仲裁字段、mock 数据自检。
 
-QA 复测回归新增：争议中不自动确认、已完成 24h 内可申诉并冲正、宿舍红线（楼下 + 房号 / 只写房号 / 女生宿舍房号）、疑似恶意评价挂起与申诉（成立撤销 / 驳回补扣）、5 星好评 +2 且当日额度未被种子占满、同账号双身份不跨号。
+QA 二轮回归新增：争议中不自动确认、已完成 24h 内可申诉并冲正、宿舍红线（楼下 + 房号 / 只写房号 / 女生宿舍房号）、疑似恶意评价挂起与申诉（成立撤销 / 驳回补扣）、5 星好评 +2 且当日额度未被种子占满、同账号双身份不跨号。
+
+QA 三轮回归新增：正向加分流水不可申诉（含 `reverseLedger` 直接拒绝）、扣分流水申诉冲正且正向流水不被反转、异常进入 `DISPUTED`、超时 / 损坏 / 送错三类裁决出口、非责任方暂扣自动冲正、争议单不自动确认 + 48h 升级、非争议状态不可直接裁决、发单方差评 `review_bad_poster` −2。
 
 ### 10.3 实测结果
 
 ```
-规则验证：60/60 通过
+规则验证：65/65 通过
 全部通过 ✅
 ```
 

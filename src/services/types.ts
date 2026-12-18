@@ -23,6 +23,7 @@ export type OrderStage =
   | 'DELIVERING'
   | 'DELIVERED'
   | 'CONFIRMING'
+  | 'DISPUTED'
   | 'DONE'
   | 'CANCELLED'
 
@@ -40,6 +41,11 @@ export type OrderAction =
   | 'raise_anomaly'
   | 'arbitration_cancel'
   | 'arbitration_close'
+  | 'arbitration_resume_accepted'
+  | 'arbitration_resume_picked'
+  | 'arbitration_resume_delivering'
+  | 'arbitration_resume_confirming'
+  | 'dispute_escalate'
 
 /** 异常类型（叠加在阶段之上的标记，不新增阶段） */
 export type AnomalyKind = 'timeout' | 'no_show' | 'damaged' | 'lost' | 'disputed'
@@ -156,8 +162,13 @@ export interface AnomalyRecord {
   claim: string
   at: number
   evidence: OrderEvidence[]
-  /** true = 争议未决，订单停在原阶段，等待仲裁 */
+  /** true = 争议未决，订单停在 DISPUTED，等待仲裁 */
   pending: boolean
+  /** 进入争议前所处阶段，仲裁无责 / 证据不足时按此恢复 */
+  fromStage?: OrderStage
+  /** 超过升级时限被标记升级，等待人工介入 */
+  escalated?: boolean
+  escalatedAt?: number
 }
 
 /** 系统证据：自动采集，用户不可编辑（A.4） */
@@ -194,6 +205,8 @@ export interface ArbitrationVerdict {
     warnings: string[]
     orderOutcome: 'CANCELLED' | 'COMPLETED' | 'UNCHANGED'
     events: { role: CreditRole; event: CreditEvent; delta: number }[]
+    /** 处置中的冲正：与该次判责无关的暂扣流水原路退回 */
+    reversals?: { role: CreditRole; ledgerId: string; delta: number }[]
     needsReview: boolean
   }
 }

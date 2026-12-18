@@ -258,6 +258,12 @@ export const reverseLedger = (
       })
     }
   }
+  // 只有扣分类流水可以冲正；正向加分流水（完成、准时、好评等）不可申诉反转
+  if (original.appliedDelta > 0) {
+    return fail('APPEAL_NOT_ALLOWED', {
+      message: '正向加分流水不可申诉冲正（申诉只受理扣分记录）'
+    })
+  }
   if (original.appliedDelta === 0) {
     return ok({
       entry: original,

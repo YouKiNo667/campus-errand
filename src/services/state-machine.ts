@@ -48,7 +48,12 @@ export const ACTION_LABEL: Record<OrderAction, string> = {
   runner_cancel: '跑腿员取消',
   raise_anomaly: '报异常',
   arbitration_cancel: '仲裁取消',
-  arbitration_close: '仲裁结案'
+  arbitration_close: '仲裁结案',
+  arbitration_resume_accepted: '仲裁恢复已接单',
+  arbitration_resume_picked: '仲裁恢复已取件',
+  arbitration_resume_delivering: '仲裁恢复配送',
+  arbitration_resume_confirming: '仲裁恢复待确认',
+  dispute_escalate: '争议升级'
 }
 
 /**
@@ -140,20 +145,20 @@ export const TRANSITIONS: TransitionDef[] = [
   {
     from: 'DELIVERING',
     action: 'raise_anomaly',
-    to: 'DELIVERING',
+    to: 'DISPUTED',
     actors: ['poster', 'runner'],
     actionLabel: '报异常',
-    timelineTitle: '报异常，进入争议',
-    note: '配送中只能报异常，由仲裁判定责任后决定是否取消'
+    timelineTitle: '报异常，进入争议中',
+    note: '配送中只能报异常，订单进入 DISPUTED，等待仲裁裁决'
   },
   {
     from: 'ACCEPTED',
     action: 'raise_anomaly',
-    to: 'ACCEPTED',
+    to: 'DISPUTED',
     actors: ['poster', 'runner'],
     actionLabel: '报异常',
-    timelineTitle: '报异常，进入争议',
-    note: '爽约 / 失联等异常叠加在已接单阶段'
+    timelineTitle: '报异常，进入争议中',
+    note: '爽约 / 失联等异常进入 DISPUTED'
   },
   {
     from: 'ACCEPTED',
@@ -176,11 +181,11 @@ export const TRANSITIONS: TransitionDef[] = [
   {
     from: 'PICKED',
     action: 'raise_anomaly',
-    to: 'PICKED',
+    to: 'DISPUTED',
     actors: ['poster', 'runner'],
     actionLabel: '报异常',
-    timelineTitle: '报异常，进入争议',
-    note: '损坏 / 丢失等异常叠加在已取件阶段'
+    timelineTitle: '报异常，进入争议中',
+    note: '损坏 / 丢失等异常进入 DISPUTED'
   },
   {
     from: 'DELIVERED',
@@ -194,11 +199,11 @@ export const TRANSITIONS: TransitionDef[] = [
   {
     from: 'DELIVERED',
     action: 'raise_anomaly',
-    to: 'DELIVERED',
+    to: 'DISPUTED',
     actors: ['poster'],
     actionLabel: '未收到 / 有问题',
-    timelineTitle: '发单方反馈未收到',
-    note: '发单方反馈未收到时进入申诉流，订单不自动完成'
+    timelineTitle: '发单方反馈未收到，进入争议中',
+    note: '发单方反馈未收到时进入 DISPUTED，订单不会被自动确认'
   },
   {
     from: 'CONFIRMING',
@@ -221,11 +226,74 @@ export const TRANSITIONS: TransitionDef[] = [
   {
     from: 'CONFIRMING',
     action: 'raise_anomaly',
-    to: 'CONFIRMING',
+    to: 'DISPUTED',
     actors: ['poster'],
     actionLabel: '未收到 / 有问题',
-    timelineTitle: '发单方反馈未收到',
-    note: '订单保持待确认，进入申诉与仲裁'
+    timelineTitle: '发单方反馈未收到，进入争议中',
+    note: '订单进入 DISPUTED，停止 24h 自动确认'
+  },
+  {
+    from: 'DISPUTED',
+    action: 'arbitration_cancel',
+    to: 'CANCELLED',
+    actors: ['system'],
+    actionLabel: '仲裁取消',
+    timelineTitle: '仲裁判定取消订单',
+    note: '责任方成立，订单取消并按裁决扣分 / 赔付'
+  },
+  {
+    from: 'DISPUTED',
+    action: 'arbitration_close',
+    to: 'DISPUTED',
+    actors: ['system'],
+    actionLabel: '仲裁挂起复核',
+    timelineTitle: '证据不足，维持争议中',
+    note: '证据不足需要人工复核，订单保持 DISPUTED，不会被自动确认'
+  },
+  {
+    from: 'DISPUTED',
+    action: 'arbitration_resume_accepted',
+    to: 'ACCEPTED',
+    actors: ['system'],
+    actionLabel: '仲裁恢复订单',
+    timelineTitle: '仲裁结案，恢复履约',
+    note: '判定非跑腿员责任且物品未取，恢复已接单'
+  },
+  {
+    from: 'DISPUTED',
+    action: 'arbitration_resume_picked',
+    to: 'PICKED',
+    actors: ['system'],
+    actionLabel: '仲裁恢复订单',
+    timelineTitle: '仲裁结案，恢复履约',
+    note: '判定非跑腿员责任，恢复已取件'
+  },
+  {
+    from: 'DISPUTED',
+    action: 'arbitration_resume_delivering',
+    to: 'DELIVERING',
+    actors: ['system'],
+    actionLabel: '仲裁恢复订单',
+    timelineTitle: '仲裁结案，恢复配送',
+    note: '判定非跑腿员责任，恢复配送中，继续履约'
+  },
+  {
+    from: 'DISPUTED',
+    action: 'arbitration_resume_confirming',
+    to: 'CONFIRMING',
+    actors: ['system'],
+    actionLabel: '仲裁恢复订单',
+    timelineTitle: '仲裁结案，恢复待确认',
+    note: '判定非跑腿员责任，恢复待确认，继续 24h 确认倒计时'
+  },
+  {
+    from: 'DISPUTED',
+    action: 'dispute_escalate',
+    to: 'DISPUTED',
+    actors: ['system'],
+    actionLabel: '争议升级',
+    timelineTitle: '争议超时升级人工介入',
+    note: '超过升级时限仍未裁决，标记 escalated 等待人工处理'
   },
   {
     from: 'CONFIRMING',

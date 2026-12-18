@@ -17,6 +17,7 @@ const STAGE_TONE: Record<OrderStage, { color: string; bg: string }> = {
   DELIVERING: { color: '#A8680A', bg: '#FFF4E0' },
   DELIVERED: { color: '#B26A00', bg: '#FFF1DC' },
   CONFIRMING: { color: '#C05621', bg: '#FFEFE2' },
+  DISPUTED: { color: '#A11F36', bg: '#FCE9EC' },
   DONE: { color: '#0E8F6B', bg: 'rgba(14,143,107,0.12)' },
   CANCELLED: { color: '#6B7789', bg: '#EFF1F5' }
 }
@@ -36,7 +37,7 @@ export function TypeBadge({ order, size = 'md' }: { order: ErrandOrder; size?: '
 export function StatusPill({ order }: { order: ErrandOrder }) {
   const tone = STAGE_TONE[order.stage]
   const label =
-    order.anomaly && order.anomaly.pending && order.stage !== 'CANCELLED'
+    order.anomaly && order.anomaly.pending && order.stage !== 'CANCELLED' && order.stage !== 'DISPUTED'
       ? `${STAGE_LABEL[order.stage]} · 争议中`
       : STAGE_LABEL[order.stage]
   return (

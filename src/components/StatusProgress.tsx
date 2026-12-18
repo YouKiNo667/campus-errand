@@ -16,7 +16,9 @@ const indexOfStage = (stage: OrderStage) => NODES.findIndex((n) => n.key === sta
 
 export default function StatusProgress({ order }: { order: ErrandOrder }) {
   const cancelled = order.stage === 'CANCELLED'
-  const lastIndex = cancelled ? 0 : Math.max(0, indexOfStage(order.stage))
+  // 争议阶段没有独立节点，按「待确认」位置展示进度，状态卡文案另行提示争议中
+  const rawIndex = indexOfStage(order.stage === 'DISPUTED' ? 'CONFIRMING' : order.stage)
+  const lastIndex = cancelled ? 0 : Math.max(0, rawIndex)
   const pct = (lastIndex / (NODES.length - 1)) * 100
 
   return (

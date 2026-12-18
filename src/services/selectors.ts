@@ -158,5 +158,12 @@ export const orderFlags = (order: ErrandOrder, now: number) => ({
       ? order.deliveredAt + 24 * 3600000
       : undefined,
   cancelled: order.stage === 'CANCELLED',
-  disputed: !!order.anomaly && order.anomaly.pending
+  disputed: order.stage === 'DISPUTED' || (!!order.anomaly && order.anomaly.pending),
+  escalated: !!order.anomaly?.escalated
 })
+
+/** 争议待处理队列（含超时升级标记），平台仲裁台直接消费 */
+export const disputedOrders = (orders: ErrandOrder[]) =>
+  orders
+    .filter((o) => o.stage === 'DISPUTED')
+    .sort((a, b) => (a.anomaly?.at || 0) - (b.anomaly?.at || 0))

@@ -17,6 +17,7 @@ import {
   autoConfirmDue,
   confirmOrder,
   createEmptyState,
+  escalateDisputes,
   markDelivered,
   pickOrder,
   publishOrder,
@@ -854,7 +855,18 @@ test('申诉限制：超过 24 小时拒绝，重复申诉拒绝', () => {
 
 test('仲裁判定未收到：跑腿员 −10 且全额退还托管悬赏', () => {
   const m = delivered()
-  const res = resolveAnomaly(m.state, {
+  const raised = raiseAnomaly(m.state, {
+    orderId: m.order.id,
+    by: 'poster',
+    kind: 'lost',
+    claim: '包裹不在交接点，要求平台核实',
+    evidence: [{ kind: 'other', note: '交接点现场照片（模拟）' }],
+    now: BASE + 60000
+  })
+  assert(raised.ok, '报异常')
+  if (!raised.ok) return
+  eq(raised.data.order.stage, 'DISPUTED', '报异常后进入争议中')
+  const res = resolveAnomaly(raised.data.state, {
     orderId: m.order.id,
     responsible: 'RUNNER',
     reason: 'not_received',
@@ -1201,7 +1213,11 @@ test('申诉入口：仅已取消或未收到争议可申诉，且展示剩余�
   eq(okCheck.ok, true, '可申诉')
   assert((okCheck.remainingMinutes || 0) > 0, '应展示剩余分钟')
   const notAllowed = checkAppealEligibility(c.data.state, a.order.id, 'runner', BASE + 120000)
-  eq(notAllowed.ok, true, '跑腿员也可申诉（无责方）')
+  eq(notAllowed.ok, false, '无扣分流水的一方不可申诉（取消未扣跑腿员分）')
+  assert(
+    (notAllowed.message || '').includes('没有可申诉的扣分'),
+    `提示应说明无扣分：${notAllowed.message}`
+  )
   const done = delivered()
   const doneCheck = checkAppealEligibility(done.state, done.order.id, 'poster', BASE)
   eq(doneCheck.ok, false, '待确认未报异常不可申诉')
@@ -1252,7 +1268,7 @@ test('争议中订单不会被 24 小时自动确认，也不结算完成分', (
   if (!res.ok) return
   eq(res.data.confirmed.length, 0, '争议中不应自动确认')
   const order = res.data.state.orders.find((o) => o.id === m.order.id) as ErrandOrder
-  eq(order.stage, 'CONFIRMING', '订单保持待确认')
+  eq(order.stage, 'DISPUTED', '订单进入争议中并保持')
   eq(order.autoConfirmed, undefined, '不应标记自动确认')
   const settled = res.data.state.credit.ledger.filter(
     (e) => e.orderId === m.order.id && e.event === 'order_done'
@@ -1260,15 +1276,20 @@ test('争议中订单不会被 24 小时自动确认，也不结算完成分', (
   eq(settled.length, 0, '争议中不应结算完成分')
 })
 
-test('已完成订单在 24 小时内仍可申诉，成立后冲正', () => {
+test('正向加分流水不可申诉；扣分流水在 24h 内仍可申诉并冲正', () => {
   const m = delivered()
   const c = confirmOrder(m.state, { orderId: m.order.id, posterId: 'p1', now: BASE + 60000 })
   assert(c.ok, '确认收货')
   if (!c.ok) return
   eq(c.data.order.stage, 'DONE', '订单已完成')
-  const eligible = checkAppealEligibility(c.data.state, m.order.id, 'poster', BASE + 120000)
-  eq(eligible.ok, true, '已完成 24h 内可申诉')
-  const appeal = openAppeal(c.data.state, {
+  // 该单只有 confirm_on_time +1 这类正向流水 → 不允许申诉
+  const positiveOnly = checkAppealEligibility(c.data.state, m.order.id, 'poster', BASE + 120000)
+  eq(positiveOnly.ok, false, '只有正向加分的订单不可申诉')
+  assert(
+    (positiveOnly.message || '').includes('没有可申诉的扣分'),
+    `提示应说明无扣分可申诉：${positiveOnly.message}`
+  )
+  const appealFail = openAppeal(c.data.state, {
     orderId: m.order.id,
     role: 'poster',
     reasonCode: 'item_issue',
@@ -1276,17 +1297,63 @@ test('已完成订单在 24 小时内仍可申诉，成立后冲正', () => {
     evidence: [{ kind: 'other', note: '门口照片（模拟）' }],
     now: BASE + 180000
   })
-  assert(appeal.ok, `申诉失败：${appeal.ok ? '' : appeal.message}`)
+  eq(appealFail.ok, false, '正向流水订单申诉应被拒')
+  if (!appealFail.ok) eq(appealFail.code, 'APPEAL_NOT_ALLOWED', '错误码')
+
+  // 正向流水即使被直接调用冲正也必须拒绝
+  const positiveEntry = c.data.state.credit.ledger.find(
+    (e) => e.orderId === m.order.id && e.appliedDelta > 0
+  )
+  assert(!!positiveEntry, '应存在正向流水')
+  if (!positiveEntry) return
+  const reverseTry = reverseLedger(c.data.state.credit, {
+    ledgerId: positiveEntry.id,
+    now: BASE + 200000,
+    reason: '错误地试图冲正正向流水'
+  })
+  eq(reverseTry.ok, false, '正向流水不可冲正')
+  if (!reverseTry.ok) eq(reverseTry.code, 'APPEAL_NOT_ALLOWED', '冲正拒绝错误码')
+  eq(
+    getScore(c.data.state.credit, 'p1', 'poster'),
+    INITIAL_CREDIT + 1,
+    '发单方分值不受影响'
+  )
+
+  // 有扣分流水（1 星差评 −2）时，被评方可在 24h 内申诉并冲正
+  const rated = rateOrder(c.data.state, {
+    orderId: m.order.id,
+    by: 'poster',
+    stars: 1,
+    tags: ['包装破损'],
+    comment: '洒了一半，包装也破了，体验很差',
+    now: BASE + 240000
+  })
+  assert(rated.ok, '差评提交')
+  if (!rated.ok) return
+  const afterBad = getScore(rated.data.state.credit, 'r1', 'runner')
+  const appeal = openAppeal(rated.data.state, {
+    orderId: m.order.id,
+    role: 'runner',
+    reasonCode: 'item_issue',
+    reasonText: '差评与事实不符，取件和送达都有照片，请求平台复核撤销',
+    evidence: [{ kind: 'delivery', note: '送达照片（模拟）' }],
+    now: BASE + 300000
+  })
+  assert(appeal.ok, `扣分申诉应受理：${appeal.ok ? '' : appeal.message}`)
   if (!appeal.ok) return
-  const resolved = resolveAppeal(c.data.state, {
+  const resolved = resolveAppeal(rated.data.state, {
     appealId: appeal.data.appeal.id,
     upheld: true,
-    resolution: '送达照片与门牌不符，确认未送达',
-    now: BASE + 200000
+    resolution: '送达照片完整，差评不成立',
+    now: BASE + 320000
   })
   assert(resolved.ok, '申诉处理')
   if (!resolved.ok) return
-  eq(getScore(resolved.data.state.credit, 'p1', 'poster'), 90, '发单方确认分已冲正')
+  eq(getScore(resolved.data.state.credit, 'r1', 'runner'), afterBad + 2, '扣分已冲正')
+  const confirmLedger = resolved.data.state.credit.ledger.find(
+    (e) => e.orderId === m.order.id && e.event === 'confirm_on_time'
+  )
+  eq(confirmLedger?.status, 'effective', '正向流水不应被反转')
 })
 
 test('宿舍红线：写「楼下」或只写楼栋房号都不能绕过', () => {
@@ -1457,6 +1524,189 @@ test('5 星好评加 2 分可演示，且当日额度未被种子占满', () => 
   if (!rated.ok) return
   eq(rated.data.targetDelta, 2, '5 星好评 +2')
   assert(!rated.message.includes('+0'), `提示不应为 +0：${rated.message}`)
+})
+
+// ———————————— 13. QA 第三轮：争议状态 / 申诉范围 / 发单方差评 ————————————
+const raiseDispute = (
+  base: ReturnType<typeof delivered>,
+  kind: 'timeout' | 'damaged' | 'lost',
+  claim: string,
+  now = BASE + 60000
+) => {
+  const raised = raiseAnomaly(base.state, {
+    orderId: base.order.id,
+    by: 'poster',
+    kind,
+    claim,
+    evidence: [{ kind: kind === 'damaged' ? 'damage' : 'other', note: '证据照片（模拟）' }],
+    now
+  })
+  assert(raised.ok, `报异常失败：${raised.ok ? '' : raised.message}`)
+  return raised.ok ? raised.data : (null as never)
+}
+
+test('异常上报进入 DISPUTED，三类异常（超时 / 损坏 / 送错）都有裁决出口', () => {
+  // 1) 超时：ACCEPTED 阶段报异常
+  const acceptedBase = accepted()
+  const timeoutDispute = raiseDispute(
+    { ...acceptedBase, order: acceptedBase.order },
+    'timeout',
+    '跑腿员接单后一直没取件，已经超时十五分钟'
+  )
+  eq(timeoutDispute.order.stage, 'DISPUTED', '超时异常进入争议中')
+  const timeoutRes = resolveAnomaly(timeoutDispute.state, {
+    orderId: timeoutDispute.order.id,
+    responsible: 'RUNNER',
+    reason: 'timeout',
+    note: '超出承诺时间 15 分钟仍未取件',
+    now: BASE + 120000
+  })
+  assert(timeoutRes.ok, `超时裁决失败：${timeoutRes.ok ? '' : timeoutRes.message}`)
+  if (!timeoutRes.ok) return
+  eq(timeoutRes.data.order.stage, 'CANCELLED', '超时裁决后取消')
+  eq(timeoutRes.data.verdict.disposition.runnerDelta, -3, '超时扣跑腿员 3 分')
+  assert(timeoutRes.data.verdict.basis.length > 0, '裁决依据非空')
+  eq(timeoutRes.data.verdict.disposition.orderOutcome, 'CANCELLED', '处置含订单去向')
+
+  // 2) 损坏：DELIVERING 阶段报异常
+  const a = accepted()
+  const p = pickOrder(a.state, { orderId: a.order.id, runnerId: 'r1', now: BASE })
+  assert(p.ok, '取件')
+  if (!p.ok) return
+  const d = startDelivery(p.data.state, { orderId: a.order.id, runnerId: 'r1', now: BASE })
+  assert(d.ok, '配送')
+  if (!d.ok) return
+  const damagedDispute = raiseDispute(
+    { ...d.data, order: d.data.order },
+    'damaged',
+    '奶茶杯身破裂洒了一半，要求平台判定赔付'
+  )
+  eq(damagedDispute.order.stage, 'DISPUTED', '损坏异常进入争议中')
+  const damagedRes = resolveAnomaly(damagedDispute.state, {
+    orderId: damagedDispute.order.id,
+    responsible: 'RUNNER',
+    reason: 'damaged',
+    note: '取件后保管不当导致洒漏',
+    now: BASE + 120000
+  })
+  assert(damagedRes.ok, `损坏裁决失败：${damagedRes.ok ? '' : damagedRes.message}`)
+  if (!damagedRes.ok) return
+  eq(damagedRes.data.verdict.disposition.runnerDelta, -3, '损坏扣跑腿员 3 分')
+  eq(damagedRes.data.order.stage, 'CANCELLED', '损坏裁决后取消')
+
+  // 3) 送错：CONFIRMING 阶段报异常，按未送达档扣 10
+  const m = delivered()
+  const wrongDispute = raiseDispute(m, 'lost', '教材被送到别的楼栋，我没有收到')
+  eq(wrongDispute.order.stage, 'DISPUTED', '送错异常进入争议中')
+  const wrongRes = resolveAnomaly(wrongDispute.state, {
+    orderId: wrongDispute.order.id,
+    responsible: 'RUNNER',
+    reason: 'wrong_address',
+    note: '送达照片门牌与约定楼栋不一致',
+    now: BASE + 120000
+  })
+  assert(wrongRes.ok, `送错裁决失败：${wrongRes.ok ? '' : wrongRes.message}`)
+  if (!wrongRes.ok) return
+  eq(wrongRes.data.verdict.disposition.runnerDelta, -10, '送错按未送达扣 10 分')
+  eq(wrongRes.data.verdict.disposition.compensation, m.order.bounty, '全额赔付')
+  const record = wrongRes.data.record
+  assert(!!record, '应生成取消记录')
+  eq(record?.verdict.basis.length ? true : false, true, '记录包含裁决依据')
+})
+
+test('判非责任方时自动冲正已存在的扣分流水', () => {
+  const m = delivered()
+  const dispute = raiseDispute(m, 'lost', '我没有收到货，请平台核查送达记录')
+  // 先给发单方造一条暂扣（模拟此前误判）
+  const seeded = grantCredit(dispute.state.credit, {
+    userId: 'p1',
+    role: 'poster',
+    event: 'poster_info_fault',
+    orderId: dispute.order.id,
+    orderNo: dispute.order.no,
+    now: BASE + 70000,
+    note: '暂扣待仲裁'
+  })
+  assert(seeded.ok, '暂扣写入')
+  if (!seeded.ok) return
+  const before = getScore(dispute.state.credit, 'p1', 'poster')
+  const res = resolveAnomaly(dispute.state, {
+    orderId: dispute.order.id,
+    responsible: 'RUNNER',
+    reason: 'not_received',
+    note: '送达照片门牌不符，认定跑腿员责任',
+    now: BASE + 120000
+  })
+  assert(res.ok, `裁决失败：${res.ok ? '' : res.message}`)
+  if (!res.ok) return
+  eq(res.data.reversals.length, 1, '应冲正 1 条暂扣')
+  eq(getScore(res.data.state.credit, 'p1', 'poster'), before + 2, '发单方暂扣已退回')
+  eq(res.data.verdict.disposition.reversals?.length, 1, '裁决处置包含冲正明细')
+})
+
+test('争议单不会被自动确认，超时升级仍保持争议中', () => {
+  const m = delivered()
+  const dispute = raiseDispute(m, 'lost', '我没有收到货，请平台核查送达记录')
+  const auto = autoConfirmDue(dispute.state, BASE + 24 * 3600000 + 60000)
+  assert(auto.ok, '自动确认执行')
+  if (!auto.ok) return
+  eq(auto.data.confirmed.length, 0, '争议单不自动确认')
+
+  const early = escalateDisputes(dispute.state, BASE + 47 * 3600000)
+  assert(early.ok && early.data.escalated.length === 0, '未满 48h 不升级')
+  const escalated = escalateDisputes(dispute.state, BASE + 49 * 3600000)
+  assert(escalated.ok, '升级执行')
+  if (!escalated.ok) return
+  eq(escalated.data.escalated.length, 1, '应升级 1 单')
+  const order = escalated.data.state.orders.find((o) => o.id === dispute.order.id) as ErrandOrder
+  eq(order.stage, 'DISPUTED', '升级后仍为争议中')
+  eq(order.anomaly?.escalated, true, '标记已升级')
+  eq(
+    escalated.data.state.credit.ledger.filter((e) => e.orderId === order.id && e.event === 'order_done')
+      .length,
+    0,
+    '升级不结算完成分'
+  )
+})
+
+test('非争议状态不可直接裁决', () => {
+  const m = delivered()
+  const res = resolveAnomaly(m.state, {
+    orderId: m.order.id,
+    responsible: 'RUNNER',
+    reason: 'damaged',
+    note: '未报异常直接裁决',
+    now: BASE
+  })
+  eq(res.ok, false, '待确认单不可直接裁决')
+  if (!res.ok) eq(res.code, 'ILLEGAL_TRANSITION', '错误码')
+})
+
+test('发单方差评 review_bad_poster −2（附录 B.3 v1.2）', () => {
+  const m = delivered()
+  const c = confirmOrder(m.state, { orderId: m.order.id, posterId: 'p1', now: BASE + 60000 })
+  assert(c.ok, '确认收货')
+  if (!c.ok) return
+  const before = getScore(c.data.state.credit, 'p1', 'poster')
+  const beforeRunner = getScore(c.data.state.credit, 'r1', 'runner')
+  const res = rateOrder(c.data.state, {
+    orderId: m.order.id,
+    by: 'runner',
+    stars: 1,
+    tags: ['地址不清'],
+    comment: '地址写得不清楚，找了很久才找到',
+    now: BASE + 120000
+  })
+  assert(res.ok, '差评提交')
+  if (!res.ok) return
+  eq(res.data.targetDelta, -2, '发单方 −2')
+  eq(getScore(res.data.state.credit, 'p1', 'poster'), before - 2, '发单方分值 −2')
+  eq(getScore(res.data.state.credit, 'r1', 'runner'), beforeRunner, '跑腿员自身不变')
+  const entry = res.data.state.credit.ledger.find(
+    (e) => e.orderId === m.order.id && e.event === 'review_bad_poster'
+  )
+  assert(!!entry, '应写入 review_bad_poster 流水')
+  eq(entry?.delta, -2, '流水数值 −2')
 })
 
 // 汇总输出
