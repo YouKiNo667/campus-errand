@@ -3,8 +3,8 @@ import type { ReactNode } from 'react'
 import type { ErrandOrder } from '../services/types'
 import { ERRAND_TYPE_META } from '../services/constants'
 import { creditRequirementLabel } from '../services/validation'
-import { isOverdue, orderFlags, remainingMinutes } from '../services/selectors'
-import { deadlineText, fmtClock, money } from '../utils/format'
+import { isOverdue, orderFlags } from '../services/selectors'
+import { fmtClock, money } from '../utils/format'
 import { StatusPill, TypeBadge } from './Common'
 import './OrderCard.scss'
 
@@ -30,7 +30,6 @@ export default function OrderCard({
   const meta = ERRAND_TYPE_META[order.type]
   const flags = orderFlags(order, now)
   const overdue = isOverdue(order, now)
-  const remain = remainingMinutes(order, now)
   const counterpart =
     role === 'poster'
       ? order.runnerName
@@ -65,17 +64,22 @@ export default function OrderCard({
       </View>
 
       <View className="order-card__tags">
-        {flags.overdue ? (
-          <View className="mini-tag mini-tag--danger">{deadlineText(order.promisedDeliverAt, now)}</View>
-        ) : (
-          <View className={`mini-tag ${remain <= 15 ? 'mini-tag--warn' : ''}`}>
-            最晚 {fmtClock(order.promisedDeliverAt)} 送达
+        {flags.timingText ? (
+          <View
+            className={`mini-tag ${
+              flags.timingText === '按时送达'
+                ? 'mini-tag--ok'
+                : flags.overdue || flags.timingText.includes('已超时')
+                ? 'mini-tag--danger'
+                : ''
+            }`}
+          >
+            {flags.timingText}
           </View>
-        )}
+        ) : null}
         {flags.awaitingConfirm ? (
           <View className="mini-tag mini-tag--warn">待发单方确认收货</View>
         ) : null}
-        {order.lateMinutes ? <View className="mini-tag mini-tag--warn">迟到 {order.lateMinutes} 分钟</View> : null}
         {flags.disputed ? <View className="mini-tag mini-tag--danger">争议待判定</View> : null}
         {order.stage === 'CANCELLED' && order.cancellation ? (
           <View className="mini-tag mini-tag--warn">
@@ -99,7 +103,7 @@ export default function OrderCard({
       <View className="order-card__foot">
         <View className="row gap-8">
           <Text className="order-card__bounty">{money(order.bounty)}</Text>
-          <Text className="tiny muted">{deadlineText(order.promisedDeliverAt, now)}</Text>
+          <Text className="tiny muted">承诺 {fmtClock(order.promisedDeliverAt)} 送达</Text>
         </View>
         {action}
       </View>

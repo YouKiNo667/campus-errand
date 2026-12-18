@@ -24,8 +24,60 @@ export const sectionOfStage = (stage: OrderStage): ListSection => STAGE_META[sta
 export const listSectionOf = (order: Pick<ErrandOrder, 'stage'>): ListSection =>
   sectionOfStage(order.stage)
 
-export const isOverdue = (order: Pick<ErrandOrder, 'stage' | 'promisedDeliverAt'>, now: number) =>
-  listSectionOf(order) === 'active' && now > order.promisedDeliverAt
+/**
+ * 超时口径（QA 第四轮）：
+ * - 未送达阶段（OPEN/ACCEPTED/PICKED/DELIVERING）：用「当前时间 vs 承诺送达时间」，超时才标记；
+ * - 已送达及之后（DELIVERED/CONFIRMING/DONE）：用「实际送达时间 vs 承诺送达时间」，按时不标记；
+ * - DISPUTED 单独展示争议状态，不叠加超时结论；CANCELLED 不展示。
+ */
+export type TimingPhase = 'pending' | 'delivered' | 'disputed' | 'closed'
+
+export const DELIVERED_STAGES: OrderStage[] = ['DELIVERED', 'CONFIRMING', 'DONE']
+
+export const timingPhaseOf = (stage: OrderStage): TimingPhase => {
+  if (stage === 'DISPUTED') return 'disputed'
+  if (stage === 'CANCELLED') return 'closed'
+  return DELIVERED_STAGES.includes(stage) ? 'delivered' : 'pending'
+}
+
+/** 迟到分钟数：只有已送达且存在 deliveredAt 才计算；缺失 deliveredAt 返回 undefined */
+export const lateMinutesOf = (
+  order: Pick<ErrandOrder, 'stage' | 'deliveredAt' | 'promisedDeliverAt'>
+): number | undefined => {
+  if (!DELIVERED_STAGES.includes(order.stage)) return undefined
+  if (order.deliveredAt === undefined || order.deliveredAt === null) return undefined
+  return Math.max(0, Math.round((order.deliveredAt - order.promisedDeliverAt) / 60000))
+}
+
+export const isOverdue = (
+  order: Pick<ErrandOrder, 'stage' | 'promisedDeliverAt' | 'deliveredAt'>,
+  now: number
+) => {
+  const phase = timingPhaseOf(order.stage)
+  if (phase === 'pending') return now > order.promisedDeliverAt
+  if (phase === 'delivered') {
+    const late = lateMinutesOf(order)
+    return late !== undefined && late > 0
+  }
+  return false
+}
+
+/** 订单卡片上的时间状态文案；不适用时返回空串（前端不渲染该行） */
+export const timingText = (
+  order: Pick<ErrandOrder, 'stage' | 'promisedDeliverAt' | 'deliveredAt'>,
+  now: number
+): string => {
+  const phase = timingPhaseOf(order.stage)
+  if (phase === 'disputed') return '争议中，等待平台裁决'
+  if (phase === 'closed') return ''
+  if (phase === 'delivered') {
+    const late = lateMinutesOf(order)
+    if (late === undefined) return ''
+    return late > 0 ? `实际送达晚 ${late} 分钟` : '按时送达'
+  }
+  const diff = Math.round((now - order.promisedDeliverAt) / 60000)
+  return diff > 0 ? `已超时 ${diff} 分钟` : `剩余 ${Math.abs(diff)} 分钟`
+}
 
 export const remainingMinutes = (
   order: Pick<ErrandOrder, 'promisedDeliverAt'>,
@@ -152,6 +204,8 @@ export const canAcceptCard = (order: ErrandOrder, runnerScore: number, now: numb
 /** 订单卡片上需要外显的辅助标记 */
 export const orderFlags = (order: ErrandOrder, now: number) => ({
   overdue: isOverdue(order, now),
+  lateMinutes: lateMinutesOf(order),
+  timingText: timingText(order, now),
   awaitingConfirm: order.stage === 'CONFIRMING',
   autoConfirmDeadline:
     order.stage === 'CONFIRMING' && order.deliveredAt !== undefined

@@ -206,6 +206,11 @@ body {
   background-color: $info-50;
 }
 
+.mini-tag--ok {
+  color: $ok-500;
+  background-color: $ok-50;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;

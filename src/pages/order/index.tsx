@@ -1,7 +1,13 @@
-import { Text, Textarea, View } from '@tarojs/components'
+import { Input, Text, Textarea, View } from '@tarojs/components'
 import Taro, { useRouter } from '@tarojs/taro'
-import { useMemo, useState } from 'react'
-import type { AnomalyKind, ErrandOrder, OrderEvidence, PartyId } from '../../services/types'
+import { useEffect, useMemo, useState } from 'react'
+import type {
+  AnomalyKind,
+  ErrandOrder,
+  OrderEvidence,
+  PartyId,
+  ResponsibleParty
+} from '../../services/types'
 import {
   ANOMALY_META,
   AUTO_CONFIRM_HOURS,
@@ -18,9 +24,10 @@ import {
 } from '../../services/cancellation'
 import { checkRunnerCredit, creditRequirementLabel } from '../../services/validation'
 import { getScore } from '../../services/credit'
-import { isOverdue, orderFlags, remainingMinutes } from '../../services/selectors'
-import { APPEAL_STATUS_LABEL, checkAppealEligibility } from '../../services/arbitration'
-import type { CancelOrderData } from '../../services/orders'
+import { isOverdue, lateMinutesOf, orderFlags, timingPhaseOf, timingText } from '../../services/selectors'
+import { APPEAL_STATUS_LABEL, ARBITRATION_REASON_LABEL, checkAppealEligibility } from '../../services/arbitration'
+import type { ArbitrationReason } from '../../services/arbitration'
+import type { CancelOrderData, ResolveAnomalyData } from '../../services/orders'
 import {
   useErrandState,
   errandActions,
@@ -29,7 +36,7 @@ import {
   defaultPoster,
   defaultRunner
 } from '../../store/errand'
-import { deadlineText, fmtClock, fmtDateTime, money } from '../../utils/format'
+import { fmtClock, fmtDateTime, money } from '../../utils/format'
 import NavBar from '../../components/NavBar'
 import PageGate from '../../components/PageGate'
 import Sheet from '../../components/Sheet'
@@ -54,6 +61,30 @@ const EVIDENCE_LABEL: Record<OrderEvidence['kind'], string> = {
 
 const ANOMALY_ORDER: AnomalyKind[] = ['timeout', 'damaged', 'lost', 'no_show', 'disputed']
 
+const DISPUTE_RESPONSIBLE: { key: ResponsibleParty; label: string }[] = [
+  { key: 'RUNNER', label: '跑腿员责任' },
+  { key: 'POSTER', label: '发单方责任' },
+  { key: 'NONE', label: '双方无责' },
+  { key: 'PENDING_REVIEW', label: '证据不足 · 挂起' }
+]
+
+// 超时 / 损坏 / 送错为答辩必须走通的三类，其余保留以便演示
+const DISPUTE_REASONS: ArbitrationReason[] = [
+  'timeout',
+  'damaged',
+  'wrong_address',
+  'lost',
+  'not_received',
+  'no_show',
+  'disputed'
+]
+
+const DISPUTE_OUTCOME_LABEL = {
+  CANCELLED: '订单已取消',
+  COMPLETED: '订单已完成',
+  UNCHANGED: '维持争议中，等待人工复核'
+} as const
+
 export default function OrderDetail() {
   const router = useRouter()
   const id = (router.params?.id || '') as string
@@ -74,6 +105,31 @@ export default function OrderDetail() {
   const [tags, setTags] = useState<string[]>([])
   const [comment, setComment] = useState('')
   const [rateResult, setRateResult] = useState<{ targetDelta: number; selfDelta: number } | null>(null)
+  const [disputeResponsible, setDisputeResponsible] = useState<ResponsibleParty>('RUNNER')
+  const [disputeReason, setDisputeReason] = useState<ArbitrationReason>('timeout')
+  const [disputeNote, setDisputeNote] = useState('')
+  const [disputeCompensation, setDisputeCompensation] = useState('')
+  const [disputeResult, setDisputeResult] = useState<ResolveAnomalyData | null>(null)
+
+  useEffect(() => {
+    if (!order) return
+    const kind = order.anomaly?.kind
+    const reason: ArbitrationReason =
+      kind === 'damaged'
+        ? 'damaged'
+        : kind === 'lost'
+        ? 'lost'
+        : kind === 'no_show'
+        ? 'no_show'
+        : kind === 'disputed'
+        ? 'disputed'
+        : 'timeout'
+    setDisputeReason(reason)
+    setDisputeNote(order.anomaly?.claim || '')
+    setDisputeCompensation('')
+    setDisputeResult(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order?.id, order?.anomaly?.kind])
 
   const runnerScore = getScore(state.credit, defaultRunner.id, 'runner')
   const posterScore = getScore(state.credit, defaultPoster.id, 'poster')
@@ -122,7 +178,10 @@ export default function OrderDetail() {
 
   const flags = orderFlags(order, now)
   const overdue = isOverdue(order, now)
-  const remain = remainingMinutes(order, now)
+  const lateMinutes = lateMinutesOf(order)
+  const timing = timingText(order, now)
+  const timingPending = timingPhaseOf(order.stage) === 'pending'
+  const overdueMinutes = Math.max(0, Math.round((now - order.promisedDeliverAt) / 60000))
   const perm = cancelPermission(order.stage, role)
   const isPoster = order.posterId === defaultPoster.id
   const isRunner = order.runnerId === defaultRunner.id
@@ -160,6 +219,34 @@ export default function OrderDetail() {
       now: Date.now()
     })
     showToast(res.message, res.ok ? 'success' : 'danger')
+  }
+
+  const submitDisputeVerdict = () => {
+    const note = disputeNote.trim()
+    if (note.length < 4) {
+      showToast('请填写至少 4 字的裁决依据', 'danger')
+      return
+    }
+    const raw = disputeCompensation.trim()
+    const compensation = raw === '' ? undefined : Number(raw)
+    if (compensation !== undefined && (!Number.isFinite(compensation) || compensation < 0)) {
+      showToast('赔付金额需为不小于 0 的数字', 'danger')
+      return
+    }
+    const res = errandActions.resolveAnomaly({
+      orderId: order.id,
+      responsible: disputeResponsible,
+      reason: disputeReason,
+      note,
+      now: Date.now(),
+      ...(compensation === undefined ? {} : { compensation })
+    })
+    if (!res.ok) {
+      showToast(res.message, 'danger')
+      return
+    }
+    setDisputeResult(res.data)
+    showToast(res.message, 'success')
   }
 
   const toggleTag = (tag: string) => {
@@ -323,7 +410,9 @@ export default function OrderDetail() {
                     ? '已结清'
                     : order.stage === 'CANCELLED'
                     ? '已终止'
-                    : deadlineText(order.promisedDeliverAt, now)}
+                    : order.stage === 'DISPUTED'
+                    ? '争议中'
+                    : timing}
                 </Text>
                 <Text className="status-hero__deadline">
                   {order.stage === 'DONE' || order.stage === 'CANCELLED'
@@ -337,14 +426,14 @@ export default function OrderDetail() {
               <StatusProgress order={order} />
             </View>
 
-            {overdue ? (
+            {timingPending && overdue ? (
               <View className="inline-alert inline-alert--danger">
-                已超过承诺送达时间 {Math.abs(remain)} 分钟，系统已记录为超时证据，可能触发判责。
+                已超时 {overdueMinutes} 分钟（承诺 {fmtClock(order.promisedDeliverAt)} 送达），系统已记录为超时证据，可能触发判责。
               </View>
             ) : null}
-            {order.lateMinutes ? (
+            {lateMinutes !== undefined && lateMinutes > 0 ? (
               <View className="inline-alert inline-alert--danger">
-                实际送达比承诺时间晚 {order.lateMinutes} 分钟，将按规则 A 判责。
+                实际送达比承诺时间晚 {lateMinutes} 分钟，将按规则 A 判责。
               </View>
             ) : null}
             {order.stage === 'CONFIRMING' && autoConfirmBlocked ? (
@@ -363,6 +452,138 @@ export default function OrderDetail() {
               </View>
             ) : null}
           </View>
+
+          {order.stage === 'DISPUTED' || disputeResult ? (
+            <View className="detail-card dispute-card">
+              <View className="between">
+                <View className="section-title">争议裁决（平台演示）</View>
+                <View className="pill dispute-card__pill">
+                  {order.stage === 'DISPUTED' ? '待裁决' : '已裁决'}
+                </View>
+              </View>
+              <Text className="dispute-intro">
+                调用 services.resolveAnomaly：先冲正非责任方暂扣，再按责任方扣分，最后决定订单落位（规则 A.2 / docs/rules.md §9.9）。
+              </Text>
+
+              {order.stage === 'DISPUTED' ? (
+                <View className="dispute-form">
+                  <Text className="dispute-label">责任归属</Text>
+                  <View className="wrap-row">
+                    {DISPUTE_RESPONSIBLE.map((item) => (
+                      <View
+                        key={item.key}
+                        className={`chip chip--mini ${
+                          disputeResponsible === item.key ? 'chip--active' : ''
+                        }`}
+                        onClick={() => setDisputeResponsible(item.key)}
+                      >
+                        {item.label}
+                      </View>
+                    ))}
+                  </View>
+
+                  <Text className="dispute-label">裁决原因</Text>
+                  <View className="wrap-row">
+                    {DISPUTE_REASONS.map((reason) => (
+                      <View
+                        key={reason}
+                        className={`chip chip--mini ${
+                          disputeReason === reason ? 'chip--active' : ''
+                        }`}
+                        onClick={() => setDisputeReason(reason)}
+                      >
+                        {ARBITRATION_REASON_LABEL[reason]}
+                      </View>
+                    ))}
+                  </View>
+
+                  <Text className="dispute-label">裁决依据说明</Text>
+                  <Textarea
+                    className="textarea dispute-textarea"
+                    placeholder="写清判定依据，至少 4 字"
+                    value={disputeNote}
+                    onInput={(e) => setDisputeNote(e.detail.value)}
+                  />
+
+                  <View className="dispute-comp">
+                    <Text className="dispute-label">赔付金额（元，留空按规则推导）</Text>
+                    <Input
+                      className="input"
+                      type="digit"
+                      placeholder="未收到 / 丢失 / 送错默认全额悬赏"
+                      value={disputeCompensation}
+                      onInput={(e) => setDisputeCompensation(e.detail.value)}
+                    />
+                  </View>
+
+                  <View className="btn btn--primary" onClick={submitDisputeVerdict}>
+                    提交裁决
+                  </View>
+                  <Text className="dispute-foot">
+                    超时、损坏、送错三类均可走通；选「证据不足 · 挂起」会维持争议中，等待人工复核。
+                  </Text>
+                </View>
+              ) : null}
+
+              {disputeResult ? (
+                <View className="verdict-box">
+                  <Text className="verdict-liability">{disputeResult.verdict.liability}</Text>
+
+                  <View className="verdict-part">
+                    <Text className="verdict-part__title">依据</Text>
+                    {disputeResult.verdict.basis.map((item, i) => (
+                      <Text className="verdict-part__item" key={i}>
+                        · {item}
+                      </Text>
+                    ))}
+                  </View>
+
+                  <View className="verdict-part">
+                    <Text className="verdict-part__title">处置</Text>
+                    <View className="verdict-kv">
+                      <Text className="verdict-kv__key">赔付金额</Text>
+                      <Text className="verdict-kv__value">
+                        {money(disputeResult.verdict.disposition.compensation)}
+                      </Text>
+                    </View>
+                    <View className="verdict-kv">
+                      <Text className="verdict-kv__key">信用变动</Text>
+                      <Text className="verdict-kv__value">
+                        发单方 {disputeResult.verdict.disposition.posterDelta} / 跑腿员{' '}
+                        {disputeResult.verdict.disposition.runnerDelta}
+                      </Text>
+                    </View>
+                    <View className="verdict-kv">
+                      <Text className="verdict-kv__key">订单落位</Text>
+                      <Text className="verdict-kv__value">
+                        {DISPUTE_OUTCOME_LABEL[disputeResult.verdict.disposition.orderOutcome]}
+                      </Text>
+                    </View>
+                    {disputeResult.verdict.disposition.warnings.map((item, i) => (
+                      <Text className="verdict-part__item" key={i}>
+                        · {item}
+                      </Text>
+                    ))}
+                  </View>
+
+                  <View className="verdict-part">
+                    <Text className="verdict-part__title">冲正结果</Text>
+                    {disputeResult.reversals.length ? (
+                      disputeResult.reversals.map((item) => (
+                        <Text className="verdict-part__item" key={item.ledgerId}>
+                          · {roleLabel(item.role)}暂扣 {Math.abs(item.delta)} 分已冲正（流水 {item.ledgerId}）
+                        </Text>
+                      ))
+                    ) : (
+                      <Text className="verdict-part__item">
+                        · 本次无冲正：没有可退回的暂扣流水，或责任方保留扣分
+                      </Text>
+                    )}
+                  </View>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
 
           <View className="detail-card">
             <View className="row gap-10">

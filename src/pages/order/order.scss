@@ -862,3 +862,112 @@
   line-height: 1.5;
   color: $ink-3;
 }
+
+// ---------- 争议裁决（平台演示） ----------
+.dispute-card {
+  border-top: 3px solid rgba(31, 71, 194, 0.7);
+}
+
+.dispute-card__pill {
+  color: $brand-600;
+  background-color: $brand-50;
+}
+
+.dispute-intro {
+  display: block;
+  margin-top: 8px;
+  font-size: $fs-10;
+  line-height: 1.65;
+  color: $ink-3;
+}
+
+.dispute-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.dispute-label {
+  display: block;
+  margin-top: 2px;
+  font-size: $fs-11;
+  font-weight: 600;
+  color: $ink-1;
+}
+
+.dispute-textarea {
+  height: 84px;
+}
+
+.dispute-comp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dispute-foot {
+  display: block;
+  font-size: $fs-10;
+  line-height: 1.6;
+  color: $ink-3;
+}
+
+.verdict-box {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: $r-md;
+  background-color: $surface-2;
+  border-left: 3px solid rgba(43, 92, 230, 0.55);
+  animation: ds-in $dur $ease both;
+}
+
+.verdict-liability {
+  display: block;
+  font-size: $fs-13;
+  font-weight: 700;
+  line-height: 1.5;
+  color: $ink-1;
+}
+
+.verdict-part {
+  margin-top: 10px;
+}
+
+.verdict-part__title {
+  display: block;
+  margin-bottom: 4px;
+  font-size: $fs-11;
+  font-weight: 700;
+  color: $brand-600;
+}
+
+.verdict-part__item {
+  display: block;
+  font-size: $fs-10;
+  line-height: 1.7;
+  color: $ink-2;
+}
+
+.verdict-kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+}
+
+.verdict-kv__key {
+  flex-shrink: 0;
+  font-size: $fs-10;
+  color: $ink-3;
+}
+
+.verdict-kv__value {
+  flex: 1;
+  text-align: right;
+  font-size: $fs-11;
+  font-weight: 600;
+  color: $ink-1;
+  @include tabular;
+}

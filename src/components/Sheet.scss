@@ -5,7 +5,9 @@
   z-index: 900;
 }
 
-.sheet--frame {
+// 注意：design-system 里的 .sheet 声明了 left:0/right:0，且打包顺序在组件样式之后；
+// 这里用 .sheet.sheet--frame 提升优先级，否则 left:0 会覆盖 left:50%，只剩 translateX(-50%) 导致整体左移半屏。
+.sheet.sheet--frame {
   left: 50%;
   right: auto;
   transform: translateX(-50%);

@@ -51,10 +51,13 @@ import { arbitrate, checkAppealEligibility, openAppeal, resolveAppeal, verdictTo
 import {
   buildOrderSections,
   isOverdue,
+  lateMinutesOf,
   listSectionOf,
   ordersOfPoster,
   ordersOfRunner,
-  sectionOfStage
+  sectionOfStage,
+  timingPhaseOf,
+  timingText
 } from '../selectors'
 import { migrateLegacyState, mapLegacyType } from '../migration'
 import { buildMockErrandState, MOCK_ACCOUNTS } from '../../mock'
@@ -1178,6 +1181,74 @@ test('跑腿员分区：超时单置顶并高亮', () => {
     .filter((o) => o.stage === 'DONE')
     .reduce((s, o) => s + o.bounty, 0)
   eq(income, expectedIncome, '收入统计一致')
+})
+
+test('超时 / 迟到口径：未送达看当前时间，已送达看实际送达时间，争议不叠加超时', () => {
+  const P = BASE + 10 * 60000
+  const pending = { stage: 'DELIVERING' as const, promisedDeliverAt: P, deliveredAt: undefined }
+  eq(timingPhaseOf('DELIVERING'), 'pending', '未送达阶段')
+  eq(timingPhaseOf('CONFIRMING'), 'delivered', '待确认属于已送达')
+  eq(timingPhaseOf('DISPUTED'), 'disputed', '争议阶段')
+
+  // 未送达：按当前时间判定
+  const pendingEarly = { ...pending, promisedDeliverAt: BASE + 10 * 60000 }
+  eq(isOverdue(pendingEarly, BASE), false, '未超时')
+  eq(timingText(pendingEarly, BASE), '剩余 10 分钟', '剩余时间文案')
+  const pendingLate = { ...pending, promisedDeliverAt: BASE - 8 * 60000 }
+  eq(isOverdue(pendingLate, BASE), true, '未送达超时应标记')
+  eq(lateMinutesOf(pendingLate), undefined, '未送达不得输出迟到分钟')
+  eq(timingText(pendingLate, BASE), '已超时 8 分钟', '超时文案')
+
+  // 已送达：按实际送达时间判定
+  const onTime = {
+    stage: 'CONFIRMING' as const,
+    promisedDeliverAt: BASE,
+    deliveredAt: BASE
+  }
+  eq(isOverdue(onTime, BASE + 3600000), false, '刚好按时不算超时')
+  eq(lateMinutesOf(onTime), 0, '按时迟到 0 分钟')
+  eq(timingText(onTime, BASE + 3600000), '按时送达', '按时文案')
+  const lateOne = { ...onTime, deliveredAt: BASE + 60000 }
+  eq(isOverdue(lateOne, BASE), true, '迟到 1 分钟应标记')
+  eq(lateMinutesOf(lateOne), 1, '迟到 1 分钟')
+  eq(timingText(lateOne, BASE), '实际送达晚 1 分钟', '迟到文案')
+  const deliveredUnknown = {
+    stage: 'DONE' as const,
+    promisedDeliverAt: BASE,
+    deliveredAt: undefined
+  }
+  eq(isOverdue(deliveredUnknown, BASE + 7200000), false, '缺 deliveredAt 不判超时')
+  eq(lateMinutesOf(deliveredUnknown), undefined, '缺 deliveredAt 不输出分钟')
+  eq(timingText(deliveredUnknown, BASE + 7200000), '', '缺 deliveredAt 不展示迟到文案')
+
+  // 争议中：单独展示争议，不叠加超时
+  const disputed = {
+    stage: 'DISPUTED' as const,
+    promisedDeliverAt: BASE - 3600000,
+    deliveredAt: undefined
+  }
+  eq(isOverdue(disputed, BASE), false, '争议单不判超时')
+  eq(timingText(disputed, BASE), '争议中，等待平台裁决', '争议文案')
+})
+
+test('mock 回归：按时送达的待确认单不显示超时，未送达单不显示迟到', () => {
+  const { state } = buildMockErrandState(BASE)
+  const onTimeOrder = state.orders.find((o) => o.no === 'CE2612179006') as ErrandOrder
+  eq(onTimeOrder.stage, 'CONFIRMING', '9006 待确认')
+  eq(
+    (onTimeOrder.deliveredAt as number) <= onTimeOrder.promisedDeliverAt,
+    true,
+    '9006 实际送达早于承诺时间'
+  )
+  eq(isOverdue(onTimeOrder, BASE), false, '9006 不应标记超时')
+  eq(timingText(onTimeOrder, BASE), '按时送达', '9006 显示按时送达')
+
+  const delivering = state.orders.find((o) => o.no === 'CE2612179005') as ErrandOrder
+  eq(delivering.stage, 'DELIVERING', '9005 配送中')
+  eq(delivering.deliveredAt, undefined, '9005 未送达')
+  eq(lateMinutesOf(delivering), undefined, '9005 不得输出迟到分钟')
+  eq(timingText(delivering, BASE), '已超时 8 分钟', '9005 显示已超时')
+  assert(!timingText(delivering, BASE).includes('实际送达'), '9005 不应出现「实际送达」文案')
 })
 
 // ———————————— 10. 异常 / 仲裁输出结构 ————————————
