@@ -316,6 +316,19 @@
   - 发单方：`CONFIRMING/DELIVERED > DELIVERING > PICKED > ACCEPTED > OPEN`，同级按承诺送达时间升序；
   - 跑腿员：超时单置顶（同组按承诺时间倒序），其余按承诺送达时间升序；
   - 已完成：完成/取消时间倒序。
+
+### 7.1 超时 / 迟到展示口径（QA 第四轮）
+
+| 阶段 | 判定基准 | 超时条件 | 文案 |
+| --- | --- | --- | --- |
+| OPEN / ACCEPTED / PICKED / DELIVERING（未送达） | 当前时间 vs `promisedDeliverAt` | `now > promisedDeliverAt` | `已超时 X 分钟` / `剩余 X 分钟` |
+| DELIVERED / CONFIRMING / DONE（已送达及之后） | `deliveredAt` vs `promisedDeliverAt` | `deliveredAt > promisedDeliverAt` | `实际送达晚 X 分钟` / `按时送达` |
+| DISPUTED（争议中） | 不判超时 | 恒为 `false` | `争议中，等待平台裁决` |
+| CANCELLED | 不判超时 | `false` | 空串（不渲染） |
+
+- `deliveredAt` 缺失时 `lateMinutesOf` 返回 `undefined`，**不得输出「晚 X 分钟」**，`timingText` 返回空串。
+- `order.lateMinutes` 只是下单时的冗余快照，展示与排序一律以 `selectors` 的 `timingText / lateMinutesOf / isOverdue` 为准。
+- 已送达单不再因为「当前时间晚于承诺时间」被判超时（修复 CE2612179006 按时却显示超时）；未送达单不输出迟到结论（修复 CE2612179005）。
 - 已完成 >3 单默认折叠（`visibleCompleted` 只给 3 条）；为空时 `showCompletedPlaceholder=true`，标题不隐藏。
 - 「已完成」计数不含已取消（`counts.done` 与 `counts.cancelled` 分开）。
 
@@ -324,7 +337,7 @@
 ## 8. 定位与预计送达时间（P1）
 
 - 只留字段与 mock，不接地图 SDK：`pickup/dropoff` 支持 `lat/lng`；`promisedDeliverAt` 由档位计算；`distanceKm` 为 mock（经纬度存在时按球面距离估算）。
-- 超时判定：`isOverdue(order, now)`，`lateMinutes` 在送达时写入，作为判责与扣分证据。
+- 超时判定：`isOverdue(order, now)`，`lateMinutesOf(order)` 在送达后由 `deliveredAt - promisedDeliverAt` 计算；`order.lateMinutes` 仅作冗余快照，不作为唯一依据。
 - 时限档位：`30m / 45m / 1h / today18`，解析函数 `computePromisedDeliverAt`。
 
 ---
@@ -402,7 +415,10 @@
 | `summaryText(counts, view)` | 页头文案，与分区数量一致 |
 | `ordersOfPoster` / `ordersOfRunner` / `openOrders` | 身份过滤 |
 | `canAcceptCard(order, score, now)` | 大厅卡片是否可接 |
-| `isOverdue` / `remainingMinutes` / `orderFlags` | 超时、待确认、争议与升级标记 |
+| `timingPhaseOf(stage)` | `'pending' \| 'delivered' \| 'disputed' \| 'closed'` |
+| `lateMinutesOf(order)` | 已送达且存在 `deliveredAt` 才返回分钟数，否则 `undefined` |
+| `timingText(order, now)` | 卡片时间文案（`已超时 X 分钟` / `实际送达晚 X 分钟` / `按时送达` / 争议中 / 空串） |
+| `isOverdue` / `remainingMinutes` / `orderFlags` | 超时、时间文案、待确认、争议与升级标记 |
 | `disputedOrders(orders)` | 争议待处理队列（按上报时间升序） |
 
 ### 9.6 迁移（`src/services/migration.ts`）
@@ -468,6 +484,67 @@ import { useErrandState, errandActions, errandHelpers } from '../../store/errand
 
 ---
 
+### 9.9 争议裁决前端接入（FE 本轮）
+
+#### 9.9.1 争议列表
+
+```ts
+import { errandHelpers } from '../../store/errand'
+
+const state = useErrandState()
+const disputes = errandHelpers.disputes(state) // DISPUTED 订单，按上报时间升序
+// 每条：order.anomaly = { kind, raisedBy, claim, at, evidence, pending, fromStage, escalated? }
+```
+
+卡片展示：`order.no`、`order.anomaly.claim`、`ANOMALY_META[kind].label`、`timingText(order, now)`（争议中固定「争议中，等待平台裁决」）、`escalated` 时加「已升级人工」角标。
+
+#### 9.9.2 裁决：`errandActions.resolveAnomaly(input)`
+
+```ts
+const res = errandActions.resolveAnomaly({
+  orderId: order.id,          // 必填，必须是 DISPUTED 订单
+  responsible: 'RUNNER',      // 必填：POSTER | RUNNER | NONE | PENDING_REVIEW | NEEDS_REVIEW
+  reason: 'damaged',          // 必填：not_received | damaged | lost | timeout | no_show | wrong_address | disputed
+  note: '取件后保管不当，杯身破裂', // 必填，写进「依据」与冲正备注
+  now: Date.now(),            // 建议显式传入，便于演示回放
+  compensation: 12            // 可选，缺省：未收到/丢失/送错 = 订单悬赏，其余 0
+})
+```
+
+| 项 | 说明 |
+| --- | --- |
+| 入参 | 上表 6 个字段，`orderId / responsible / reason / note` 必填 |
+| 成功返回 | `data: { state, order, verdict, record?, reversals[] }` |
+| 三段式 | `verdict.liability`（责任归属）、`verdict.basis[]`（依据：规则 + 用户证据 + 系统证据）、`verdict.disposition`（`compensation` 赔付、`posterDelta` / `runnerDelta` 扣分、`warnings[]`、`orderOutcome`、`events[]`、`reversals[]`） |
+| 直接渲染 | `verdictToText(res.data.verdict)` 输出「【责任归属】【依据】【处置】」三段文本 |
+| 订单落位 | `order.stage` 变为 `CANCELLED`（责任成立）、`CONFIRMING/DELIVERING/...`（非责任方恢复）或仍为 `DISPUTED`（证据不足挂起复核） |
+| 失败码 | `ORDER_NOT_FOUND`、`ILLEGAL_TRANSITION`（非争议单，文案「操作「仲裁裁决」要求订单处于「争议中」」）、`APPEAL_NOT_ALLOWED`（无异常记录） |
+
+提示文案（成功 toast 直接使用 `res.message`；也可按责任方定制）：
+
+| `responsible` | 建议 toast |
+| --- | --- |
+| `RUNNER` | 判定跑腿员责任，已扣分并取消订单 / 已冲正非责任方扣分 |
+| `POSTER` | 判定发单方责任，已扣 2 分并取消订单 |
+| `NONE` | 双方无责，订单取消，双方 0 分 |
+| `PENDING_REVIEW` / `NEEDS_REVIEW` | 证据不足，维持争议中，等待人工复核 |
+
+失败示例：`Taro.showToast({ title: res.message, icon: 'none' })`，例如「操作「仲裁裁决」要求订单处于「争议中」，当前为「待确认」，已拒绝」。
+
+#### 9.9.3 争议升级：`errandActions.escalateDisputes(now?)`
+
+| 项 | 说明 |
+| --- | --- |
+| 入参 | `now?: number`，缺省 `Date.now()` |
+| 触发条件 | `stage === 'DISPUTED'` 且 `anomaly.pending` 且未升级 且 `now - anomaly.at >= 48h` |
+| 返回 | `data: { state, escalated: string[] }`（订单 id 列表） |
+| 副作用 | `order.anomaly.escalated = true`、`escalatedAt`，追加时间线「争议超时升级人工介入」；**不**自动确认、**不**结算、**不**扣分 |
+| 文案 | 成功「已升级 N 单争议」；无待升级「没有需要升级的争议」 |
+
+页面建议：进入仲裁台时调用一次 `errandActions.escalateDisputes()`，并展示 `errandHelpers.disputes(state)` 中 `escalated` 的订单置顶。
+
+---
+
 ## 10. 验证
 
 ### 10.1 命令
@@ -487,18 +564,20 @@ npx tsc --noEmit
 npm run build:h5
 ```
 
-### 10.2 覆盖范围（65 个用例）
+### 10.2 覆盖范围（67 个用例）
 
 金额上下限（3/100 边界、2/101 拒绝）、时限（15/1441、24h 与 22:00 冲突）、22:00 截单（21:00 / 21:50+30 / 22:30 / 06:59 / 07:00）、三类需求与 express 迁移、代买必填与代送必填、信用档位（0/80/85/90/95、88/105 拒绝）、门槛边界（95 可接 / 94 差 1 分）、发布与接单两侧校验、门槛锁定、完整状态链路、送达≠完成、非法转移（越级/越权/终态）、配送中取消拦截、24h 自动确认边界（差 1 分钟 / 满 24 小时）、重复确认、送达照片必填、并发接单与幂等、自接自单/超时/冻结/夜间拦截、取消规则 A.2-1～A.2-10（含 15 分钟宽限边界、损坏证据不足、7 日第 3 次叠加）、申诉（受理 / 冲正 / 超时 / 重复）、仲裁未收到 −10 与全额赔付、信用幂等、日上限（+6 / +4）、钳制（0 / 100）、双身份隔离、对账、互评只改被评方、分区归属与排序/折叠/占位、超时置顶、三段式仲裁字段、mock 数据自检。
 
 QA 二轮回归新增：争议中不自动确认、已完成 24h 内可申诉并冲正、宿舍红线（楼下 + 房号 / 只写房号 / 女生宿舍房号）、疑似恶意评价挂起与申诉（成立撤销 / 驳回补扣）、5 星好评 +2 且当日额度未被种子占满、同账号双身份不跨号。
+
+QA 四轮回归新增：超时口径五种边界（刚好按时、迟到 1 分钟、未送达超时、已送达未超时、缺 `deliveredAt`）+ mock 订单 9005 / 9006 回归。
 
 QA 三轮回归新增：正向加分流水不可申诉（含 `reverseLedger` 直接拒绝）、扣分流水申诉冲正且正向流水不被反转、异常进入 `DISPUTED`、超时 / 损坏 / 送错三类裁决出口、非责任方暂扣自动冲正、争议单不自动确认 + 48h 升级、非争议状态不可直接裁决、发单方差评 `review_bad_poster` −2。
 
 ### 10.3 实测结果
 
 ```
-规则验证：65/65 通过
+规则验证：67/67 通过
 全部通过 ✅
 ```
 
