@@ -140,6 +140,12 @@ export const STAGE_META: Record<OrderStage, StageMeta> = {
     section: 'active',
     hint: '等待发单方确认收货，24 小时未确认将自动完成'
   },
+  DISPUTED: {
+    label: '争议中',
+    terminal: false,
+    section: 'active',
+    hint: '异常已上报，等待平台仲裁，争议单不会被自动确认'
+  },
   DONE: {
     label: '已完成',
     terminal: true,
@@ -161,6 +167,7 @@ export const STAGE_LABEL: Record<OrderStage, string> = {
   DELIVERING: STAGE_META.DELIVERING.label,
   DELIVERED: STAGE_META.DELIVERED.label,
   CONFIRMING: STAGE_META.CONFIRMING.label,
+  DISPUTED: STAGE_META.DISPUTED.label,
   DONE: STAGE_META.DONE.label,
   CANCELLED: STAGE_META.CANCELLED.label
 }
@@ -254,6 +261,12 @@ export const CANCELLATION_EVIDENCE: Record<OrderStage, EvidenceRequirement> = {
     either: true,
     hint: '未收到申诉需上传照片或填写至少 15 字说明'
   },
+  DISPUTED: {
+    images: 1,
+    textMin: 15,
+    either: true,
+    hint: '争议处理中，可在仲裁结果出来后 24 小时内申诉'
+  },
   DONE: { images: 0, textMin: 0, hint: '订单已完成，不可取消' },
   CANCELLED: { images: 0, textMin: 0, hint: '订单已取消' }
 }
@@ -306,7 +319,7 @@ export const CREDIT_EVENT_RULES: CreditEventRule[] = [
   { role: 'poster', event: 'cancel_after_pickup', delta: -3, label: '已取件后发单方取消' },
   { role: 'poster', event: 'poster_info_fault', delta: -2, label: '判责：发单信息有误 / 失联' },
   { role: 'poster', event: 'false_address_hit', delta: -8, label: '虚假地址 / 恶意不收货' },
-  { role: 'poster', event: 'review_bad_poster', delta: -2, label: '被跑腿员评 1—2 星' },
+  { role: 'poster', event: 'review_bad_poster', delta: -2, label: '被跑腿员评 1—2 星（附录 B.3）' },
   { role: 'poster', event: 'no_fault_cancel', delta: 0, label: '无责取消' },
   { role: 'poster', event: 'review_given', delta: 0, label: '发单方主动评价跑腿员' },
   {
@@ -360,6 +373,7 @@ export const creditEventRule = (role: CreditRole, event: CreditEvent) =>
 
 /** 列表分区排序优先级（R-02：DELIVERED 待确认 > DELIVERING > PICKED > ACCEPTED > OPEN） */
 export const POSTER_ACTIVE_PRIORITY: Record<OrderStage, number> = {
+  DISPUTED: 0,
   DELIVERED: 0,
   CONFIRMING: 0,
   DELIVERING: 1,
@@ -388,6 +402,9 @@ export const SUSPICIOUS_REVIEW = {
   minCommentLength: 8,
   requireEmptyTags: true
 }
+
+/** 争议单超过该时长未裁决 → 标记升级人工介入（不会自动确认） */
+export const DISPUTE_ESCALATE_HOURS = 48
 
 /** 新数据层本地存储键（与旧 store 的 campus_errand_state_v2 完全隔离） */
 export const ERRAND_STORAGE_KEY = 'campus_errand_rules_v3'

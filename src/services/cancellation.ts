@@ -85,6 +85,13 @@ export const cancelPermission = (stage: OrderStage, initiator: PartyId): CancelP
   if (stage === 'DELIVERED' || stage === 'CONFIRMING') {
     return AFTER_DELIVERED
   }
+  if (stage === 'DISPUTED') {
+    return {
+      allowed: false,
+      code: 'CANCEL_NOT_ALLOWED',
+      message: '争议中只能由平台仲裁裁决，双方不可单方取消'
+    }
+  }
   return {
     allowed: false,
     code: 'TERMINAL_STATE',
@@ -527,4 +534,4 @@ export const cancellationSummary = (decision: CancelDecision) =>
 
 /** 阶段是否允许进入异常流 */
 export const anomalyStageAllowed = (stage: OrderStage) =>
-  !STAGE_META[stage].terminal && stage !== 'OPEN'
+  !STAGE_META[stage].terminal && stage !== 'OPEN' && stage !== 'DISPUTED'

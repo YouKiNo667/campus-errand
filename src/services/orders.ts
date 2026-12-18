@@ -14,6 +14,7 @@ import type {
   OrderAction,
   OrderEvidence,
   OrderGoodsItem,
+  OrderStage,
   PublishOrderInput,
   Rating
 } from './types'
@@ -22,6 +23,7 @@ import {
   AUTO_CONFIRM_HOURS,
   CANCELLATION_EVIDENCE,
   CANCEL_REASON_LABEL,
+  DISPUTE_ESCALATE_HOURS,
   ERRAND_STATE_VERSION,
   ERRAND_TYPE_META,
   RUNNER_TIMEOUT_GRACE_MINUTES,
@@ -41,7 +43,7 @@ import {
   validateCreditRequirement,
   validateOrderDraft
 } from './validation'
-import { ensureUser, getScore, grantCredit } from './credit'
+import { ensureUser, getScore, grantCredit, reverseLedger } from './credit'
 import {
   checkCancelEvidence,
   decideCancellation,
@@ -863,7 +865,7 @@ export interface RaiseAnomalyInput {
   now: number
 }
 
-/** 报异常：叠加异常标记，状态不变，等待仲裁 */
+/** 报异常：订单进入 DISPUTED，等待仲裁裁决 */
 export const raiseAnomaly = (
   state: ErrandState,
   input: RaiseAnomalyInput
@@ -871,6 +873,7 @@ export const raiseAnomaly = (
   const next = clone(state)
   const order = getOrderById(next, input.orderId)
   if (!order) return fail('ORDER_NOT_FOUND')
+  const stageBeforeAnomaly = order.stage
   if (input.by === 'runner' && !order.runnerId) {
     return fail('NOT_PARTICIPANT', { message: '该订单暂无跑腿员' })
   }
@@ -914,10 +917,23 @@ export const raiseAnomaly = (
     claim: input.claim,
     at: input.now,
     evidence: placeholderEvidence,
-    pending: true
+    pending: true,
+    fromStage: stageBeforeAnomaly
   }
   next.revision += 1
-  return ok({ state: next, order }, '已报异常，等待平台判定')
+  return ok(
+    { state: next, order },
+    `已报异常，订单进入「${STAGE_LABEL.DISPUTED}」，等待平台仲裁`
+  )
+}
+
+/** 争议阶段恢复目标：仲裁判定非责任方时回到进入争议前的阶段 */
+export const RESUME_ACTION: Partial<Record<OrderStage, OrderAction>> = {
+  ACCEPTED: 'arbitration_resume_accepted',
+  PICKED: 'arbitration_resume_picked',
+  DELIVERING: 'arbitration_resume_delivering',
+  DELIVERED: 'arbitration_resume_confirming',
+  CONFIRMING: 'arbitration_resume_confirming'
 }
 
 export interface ResolveAnomalyInput {
@@ -929,19 +945,37 @@ export interface ResolveAnomalyInput {
   compensation?: number
 }
 
-/** 仲裁判定异常订单：输出三段式结论并按结果写流水 / 取消订单 */
-export const resolveAnomaly = (
-  state: ErrandState,
-  input: ResolveAnomalyInput
-): RuleResult<{
+export interface ResolveAnomalyData {
   state: ErrandState
   order: ErrandOrder
   verdict: ReturnType<typeof arbitrate>['verdict']
   record?: CancellationRecord
-}> => {
+  /** 本次裁决带出的冲正（非责任方暂扣原路退回） */
+  reversals: { role: CreditRole; ledgerId: string; delta: number }[]
+}
+
+/**
+ * 仲裁裁决争议单（DISPUTED）：
+ * 1) 先冲正非责任方的暂扣流水；2) 再按裁决写责任方扣分；3) 按结果取消 / 恢复 / 挂起复核
+ */
+export const resolveAnomaly = (
+  state: ErrandState,
+  input: ResolveAnomalyInput
+): RuleResult<ResolveAnomalyData> => {
   const next = clone(state)
   const order = getOrderById(next, input.orderId)
   if (!order) return fail('ORDER_NOT_FOUND')
+  if (order.stage !== 'DISPUTED') {
+    return fail('ILLEGAL_TRANSITION', {
+      actionLabel: '仲裁裁决',
+      requiredStages: `「${STAGE_LABEL.DISPUTED}」`,
+      currentStageLabel: STAGE_LABEL[order.stage]
+    })
+  }
+  if (!order.anomaly) {
+    return fail('APPEAL_NOT_ALLOWED', { message: '该订单没有待处理的异常，无法裁决' })
+  }
+
   const result = arbitrate({
     order,
     responsible: input.responsible,
@@ -951,6 +985,34 @@ export const resolveAnomaly = (
     compensation: input.compensation
   })
 
+  // —— 冲正：非责任方的暂扣原路退回（责任方保留，NONE 双方都退回） ——
+  const shouldReverse = (role: CreditRole) => {
+    if (input.responsible === 'NONE') return true
+    if (input.responsible === 'POSTER') return role === 'runner'
+    if (input.responsible === 'RUNNER') return role === 'poster'
+    return false
+  }
+  const reversals: { role: CreditRole; ledgerId: string; delta: number }[] = []
+  next.credit.ledger
+    .filter((e) => e.orderId === order.id && e.appliedDelta < 0 && e.status !== 'reversed')
+    .forEach((entry) => {
+      if (!shouldReverse(entry.role)) return
+      const reversed = reverseLedger(next.credit, {
+        ledgerId: entry.id,
+        now: input.now,
+        reason: `仲裁冲正：${input.note}`
+      })
+      if (reversed.ok && reversed.data.applied !== 0) {
+        reversals.push({
+          role: entry.role,
+          ledgerId: entry.id,
+          delta: reversed.data.applied
+        })
+      }
+    })
+  result.verdict.disposition.reversals = reversals
+
+  // —— 责任方扣分 ——
   const ledgerIds: string[] = []
   result.events.forEach((evt) => {
     const userId = evt.role === 'poster' ? order.posterId : order.runnerId
@@ -972,8 +1034,7 @@ export const resolveAnomaly = (
   let record: CancellationRecord | undefined
   const stageAtCancel = order.stage
   if (result.orderOutcome === 'CANCELLED') {
-    const action: OrderAction = 'arbitration_cancel'
-    const applied = applyTransition(order, action, 'system', input.now, {
+    const applied = applyTransition(order, 'arbitration_cancel', 'system', input.now, {
       actorName: '平台仲裁',
       detail: result.verdict.liability,
       tone: 'danger'
@@ -1000,17 +1061,68 @@ export const resolveAnomaly = (
     }
     order.cancellation = record
     next.cancellations = [record, ...next.cancellations]
-  } else {
+    if (order.anomaly) order.anomaly.pending = false
+  } else if (result.verdict.disposition.needsReview) {
+    // 证据不足：留在争议中，等待人工复核，不会被自动确认
     const applied = applyTransition(order, 'arbitration_close', 'system', input.now, {
       actorName: '平台仲裁',
-      detail: result.verdict.disposition.warnings.join('；') || '维持当前阶段',
+      detail: result.verdict.disposition.warnings.join('；') || '证据不足，维持争议中',
       tone: 'warn'
+    })
+    if (!applied.ok) return applied as RuleResult<never>
+  } else {
+    // 非责任方：恢复进入争议前的阶段，继续履约
+    const fromStage = order.anomaly?.fromStage || 'CONFIRMING'
+    const action = RESUME_ACTION[fromStage] || 'arbitration_resume_confirming'
+    const applied = applyTransition(order, action, 'system', input.now, {
+      actorName: '平台仲裁',
+      detail: `${result.verdict.liability}，恢复履约`,
+      tone: 'success'
     })
     if (!applied.ok) return applied as RuleResult<never>
     if (order.anomaly) order.anomaly.pending = false
   }
   next.revision += 1
-  return ok({ state: next, order, verdict: result.verdict, record }, result.verdict.liability)
+  return ok(
+    { state: next, order, verdict: result.verdict, record, reversals },
+    `${result.verdict.liability}${reversals.length ? `，已冲正 ${reversals.length} 条` : ''}`
+  )
+}
+
+/**
+ * 争议超时升级：超过 48 小时未裁决的争议单打 escalated 标记（不自动确认、不自动结算）。
+ */
+export const escalateDisputes = (
+  state: ErrandState,
+  now: number
+): RuleResult<{ state: ErrandState; escalated: string[] }> => {
+  const due = state.orders.filter(
+    (o) =>
+      o.stage === 'DISPUTED' &&
+      !!o.anomaly?.pending &&
+      !o.anomaly?.escalated &&
+      now - o.anomaly.at >= DISPUTE_ESCALATE_HOURS * 3600000
+  )
+  if (!due.length) return ok({ state, escalated: [] }, '没有需要升级的争议')
+  const next = clone(state)
+  const escalated: string[] = []
+  due.forEach((origin) => {
+    const order = getOrderById(next, origin.id) as ErrandOrder
+    const applied = applyTransition(order, 'dispute_escalate', 'system', now, {
+      actorName: '系统',
+      detail: `超过 ${DISPUTE_ESCALATE_HOURS} 小时未裁决，升级人工介入`,
+      tone: 'danger'
+    })
+    if (applied.ok) {
+      if (order.anomaly) {
+        order.anomaly.escalated = true
+        order.anomaly.escalatedAt = now
+      }
+      escalated.push(order.id)
+    }
+  })
+  next.revision += 1
+  return ok({ state: next, escalated }, `已升级 ${escalated.length} 单争议`)
 }
 
 /** 已接单后锁定门槛（R-09），仅 OPEN 可改 */

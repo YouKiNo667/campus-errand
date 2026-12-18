@@ -69,7 +69,7 @@ export const LEGACY_STAGE_MAPPING: Record<string, OrderStage> = {
   DELIVERED: 'CONFIRMING',
   CONFIRMING: 'CONFIRMING',
   COMPLETED: 'DONE',
-  ABNORMAL: 'CANCELLED'
+  ABNORMAL: 'DISPUTED'
 }
 
 export const mapLegacyStage = (status?: string): OrderStage =>
@@ -161,14 +161,15 @@ export const migrateLegacyOrder = (
       gpsTrail: []
     },
     anomaly:
-      stage === 'CANCELLED'
+      stage === 'DISPUTED'
         ? {
             kind: normalizeAnomaly(legacy.abnormalKind),
             raisedBy: 'system',
             claim: '历史异常订单迁移，待人工复核',
             at: legacy.completedAt || now,
             evidence: [],
-            pending: true
+            pending: true,
+            fromStage: 'CONFIRMING'
           }
         : undefined,
     source: 'migration',
@@ -198,7 +199,7 @@ export interface MigrationReport {
   totalOrders: number
   typeMapping: { from: string; to: ErrandType }[]
   expressRemoved: number
-  abnormalToCancelled: number
+  abnormalToDisputed: number
   creditCarryover: { userId: string; role: CreditRole; from: number; to: number }[]
 }
 
@@ -224,7 +225,7 @@ export const migrateLegacyState = (
     totalOrders: legacy.orders.length,
     typeMapping: [],
     expressRemoved: 0,
-    abnormalToCancelled: 0,
+    abnormalToDisputed: 0,
     creditCarryover: []
   }
   const mappingSeen = new Set<string>()
@@ -236,7 +237,7 @@ export const migrateLegacyState = (
       report.typeMapping.push({ from: l.type || '未知', to: order.type })
     }
     if ((l.type || '').toLowerCase() === 'express') report.expressRemoved += 1
-    if (mapLegacyStage(l.status) === 'CANCELLED') report.abnormalToCancelled += 1
+    if (mapLegacyStage(l.status) === 'DISPUTED') report.abnormalToDisputed += 1
     if (order.runnerId) ensureUser(state.credit, order.runnerId, order.runnerName)
     return order
   })

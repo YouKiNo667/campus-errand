@@ -18,6 +18,7 @@ import {
   cancelOrder as cancelOrderOp,
   confirmOrder as confirmOrderOp,
   createEmptyState,
+  escalateDisputes as escalateDisputesOp,
   getOrderById,
   markDelivered as markDeliveredOp,
   pickOrder as pickOrderOp,
@@ -36,6 +37,7 @@ import { getScore, creditHistory } from '../services/credit'
 import {
   buildOrderSections,
   canAcceptCard,
+  disputedOrders,
   openOrders,
   ordersOfPoster,
   ordersOfRunner
@@ -229,6 +231,11 @@ export const errandActions = {
     return commitResult(resolveAnomalyOp(state, input))
   },
 
+  /** 争议超时升级（48h 未裁决 → escalated），不会自动确认或结算 */
+  escalateDisputes(now = Date.now()) {
+    return commitResult(escalateDisputesOp(state, now))
+  },
+
   submitAppeal(input: Parameters<typeof openAppealOp>[1]) {
     return commitResult(openAppealOp(state, input))
   },
@@ -334,6 +341,10 @@ export const errandHelpers = {
   },
   creditHistory(d: ErrandState, userId: string, role: CreditRole) {
     return creditHistory(d.credit, userId, role)
+  },
+  /** 争议待处理队列（平台仲裁台） */
+  disputes(d: ErrandState) {
+    return disputedOrders(d.orders)
   },
   orders: (d: ErrandState): ErrandOrder[] => d.orders
 }

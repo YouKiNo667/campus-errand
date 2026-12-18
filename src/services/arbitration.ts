@@ -40,6 +40,7 @@ export type ArbitrationReason =
   | 'lost'
   | 'timeout'
   | 'no_show'
+  | 'wrong_address'
   | 'disputed'
 
 export const ARBITRATION_REASON_LABEL: Record<ArbitrationReason, string> = {
@@ -48,6 +49,7 @@ export const ARBITRATION_REASON_LABEL: Record<ArbitrationReason, string> = {
   lost: '物品丢失',
   timeout: '超时 / 失联',
   no_show: '爽约',
+  wrong_address: '送错地点',
   disputed: '争议未决'
 }
 
@@ -57,6 +59,8 @@ const RUNNER_EVENT_BY_REASON: Record<ArbitrationReason, CreditEvent> = {
   damaged: 'damage_confirmed',
   timeout: 'runner_timeout_fault',
   no_show: 'runner_timeout_fault',
+  // 送错地点等同「未按约定送达」，按未送达档处理
+  wrong_address: 'not_delivered_confirmed',
   disputed: 'runner_timeout_fault'
 }
 
@@ -84,7 +88,9 @@ export const arbitrate = (input: ArbitrationInput): ArbitrationResult => {
   const { order, responsible, reason, note, now } = input
   const reasonLabel = ARBITRATION_REASON_LABEL[reason]
   const compensationDefault =
-    reason === 'not_received' || reason === 'lost' ? order.bounty : 0
+    reason === 'not_received' || reason === 'lost' || reason === 'wrong_address'
+      ? order.bounty
+      : 0
   const compensation = input.compensation === undefined ? compensationDefault : input.compensation
 
   if (responsible === 'RUNNER') {
@@ -238,6 +244,17 @@ export const checkAppealEligibility = (
   // 疑似恶意评价：被评方可在挂起后 24h 内申诉（含已完成订单）
   const hold = order.ratingHold
   const ratingAppeal = !!hold && hold.status === 'HELD' && hold.targetRole === role
+  const negativeLedger = state.credit.ledger.filter(
+    (e) => e.orderId === orderId && e.role === role && e.appliedDelta < 0 && e.status !== 'reversed'
+  )
+  // 只有扣分流水可申诉；正向加分（完成、准时、好评）不可申诉
+  if (!ratingAppeal && order.stage !== 'CONFIRMING' && negativeLedger.length === 0) {
+    return {
+      ok: false,
+      code: 'APPEAL_NOT_ALLOWED',
+      message: '该订单没有可申诉的扣分记录（正向加分不可申诉）'
+    }
+  }
   const deadline = ratingAppeal ? ratingHoldDeadlineOf(order) : appealDeadlineOf(order)
   const appealable =
     ratingAppeal ||
@@ -328,12 +345,17 @@ export const openAppeal = (
   const role: CreditRole = input.role
   const hold = order.ratingHold
   const isRatingAppeal = !!hold && hold.status === 'HELD' && hold.targetRole === role
+  // 只允许申诉该身份下的扣分流水，正向加分永不进入申诉范围
   const ledgerIds = isRatingAppeal
     ? []
-    : order.cancellation && order.cancellation.ledgerIds.length
-    ? order.cancellation.ledgerIds
     : state.credit.ledger
-        .filter((e) => e.orderId === order.id && e.role === role && e.appliedDelta !== 0)
+        .filter(
+          (e) =>
+            e.orderId === order.id &&
+            e.role === role &&
+            e.appliedDelta < 0 &&
+            e.status !== 'reversed'
+        )
         .map((e) => e.id)
 
   const deadline = isRatingAppeal
@@ -435,6 +457,9 @@ export const resolveAppeal = (
     }
   } else if (input.upheld) {
     appeal.ledgerIds.forEach((id) => {
+      const original = state.credit.ledger.find((e) => e.id === id)
+      // 双保险：只冲正扣分流水
+      if (!original || original.appliedDelta >= 0) return
       const result = reverseLedger(state.credit, {
         ledgerId: id,
         now: input.now,

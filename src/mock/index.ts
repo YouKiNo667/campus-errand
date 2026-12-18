@@ -491,7 +491,7 @@ export const buildMockErrandState = (now = Date.now()): MockBuildResult => {
       runnerId: 'u1',
       bounty: 9,
       creditRequirement: 80,
-      stage: 'CONFIRMING',
+      stage: 'DISPUTED',
       createdAt: now - 150 * MIN,
       acceptedAt: now - 140 * MIN,
       pickedAt: now - 120 * MIN,
@@ -511,9 +511,40 @@ export const buildMockErrandState = (now = Date.now()): MockBuildResult => {
         claim: '货架上没有找到教材，要求平台核实是否送错楼栋',
         at: now - 10 * MIN,
         evidence: [],
-        pending: true
+        pending: true,
+        fromStage: 'CONFIRMING'
       },
       distanceKm: { pickup: 0.5, total: 1.5 }
+    }),
+    buildOrder({
+      id: 'ord_disputed_damaged',
+      no: 'CE2612179014',
+      type: 'purchase',
+      title: '奶茶送到实验楼 A 区 402',
+      desc: '两杯奶茶，少冰。',
+      posterId: 'u3',
+      runnerId: 'u1',
+      bounty: 12,
+      creditRequirement: 80,
+      stage: 'DISPUTED',
+      createdAt: now - 70 * MIN,
+      acceptedAt: now - 60 * MIN,
+      pickedAt: now - 45 * MIN,
+      promisedDeliverAt: now + 5 * MIN,
+      pickupAddress: '茶百道（南门）',
+      pickupNote: '取餐号 205',
+      dropoffAddress: '实验楼 A 区 402',
+      evidence: [evidenceOf('ev_mock_14', 'pickup', '取餐时封口完好', now - 45 * MIN)],
+      anomaly: {
+        kind: 'damaged',
+        raisedBy: 'poster',
+        claim: '奶茶送到时杯身破裂，洒了一半，要求平台判定赔付',
+        at: now - 12 * MIN,
+        evidence: [evidenceOf('ev_mock_14b', 'damage', '杯身破裂、洒漏照片', now - 12 * MIN)],
+        pending: true,
+        fromStage: 'DELIVERING'
+      },
+      distanceKm: { pickup: 0.8, total: 2.2 }
     }),
     buildOrder({
       id: 'ord_done_purchase',

@@ -81,7 +81,8 @@ export const MESSAGES: Record<Exclude<RuleErrorCode, 'OK'>, (ctx: Ctx) => string
   EVIDENCE_REQUIRED: (c) => str(c.message, '证据不足，无法提交'),
   APPEAL_WINDOW_CLOSED: () => '已超过 24 小时申诉时限，无法申诉',
   APPEAL_ALREADY_SUBMITTED: () => '该订单你已申诉过，仅可申诉 1 次',
-  APPEAL_NOT_ALLOWED: () => '当前订单不可申诉（仅已取消或未收到争议的订单可申诉）',
+  APPEAL_NOT_ALLOWED: (c) =>
+    str(c.message, '当前订单不可申诉（仅扣分流水可在规定时限内申诉）'),
   APPEAL_NOT_PENDING: () => '该申诉已处理，无法重复处理',
   ALREADY_RATED: () => '你已评价过该订单',
   RATING_NOT_ALLOWED: () => '订单未完成，暂不可评价',
