@@ -186,6 +186,22 @@ export default function Lab() {
     }
   }
 
+  const runAutoCancel = () => {
+    const res = errandActions.autoCancelExpiredOrders(Date.now())
+    if (res.ok) {
+      const count = res.data.cancelled.length
+      setAutoText(
+        count
+          ? `R-12 已自动取消 ${count} 单：${res.data.cancelled.join('、')}；悬赏已原路退回，双方 0 扣分`
+          : res.message
+      )
+      showToast(count ? `自动取消 ${count} 单` : res.message, count ? 'success' : 'normal')
+    } else {
+      setAutoText(res.message)
+      showToast(res.message, 'danger')
+    }
+  }
+
   const pickDemo = (key: DemoState) => {
     setDemoState(key)
     setDemo(key)
@@ -278,6 +294,22 @@ export default function Lab() {
               </View>
             </View>
             {autoText ? <View className="lab-output">{autoText}</View> : null}
+          </View>
+
+          <View className="lab-card">
+            <Text className="lab-card__title">无人接单自动取消（R-12）</Text>
+            <Text className="lab-card__desc">
+              对已过承诺送达时间仍停留在 OPEN 的订单调用 autoCancelExpiredOrders：置为已取消、托管悬赏原路退回、
+              双方 0 扣分仅留审计；过期单同时从大厅移除。工作台与订单页进页会自动执行同一逻辑。
+            </Text>
+            <View className="lab-actions">
+              <View className="btn btn--sm btn--primary" onClick={runAutoCancel}>
+                触发无人接单自动取消
+              </View>
+            </View>
+            {autoText && (autoText.includes('R-12') || autoText.includes('没有超时')) ? (
+              <View className="lab-output">{autoText}</View>
+            ) : null}
           </View>
 
           <View className="lab-card">

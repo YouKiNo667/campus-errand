@@ -11,13 +11,15 @@
 | 维度 | 实现位置 | 关键口径 |
 | --- | --- | --- |
 | 需求类型 | `services/constants.ts`、`services/validation.ts` | 仅 `takeout / purchase / deliver`，历史 `express` 迁移为 `deliver` |
-| 状态机 | `services/state-machine.ts` | 29 条显式合法转移（含 DISPUTED），非法转移统一拒绝并给字段级文案 |
+| 状态机 | `services/state-machine.ts` | 30 条显式合法转移（含 DISPUTED 与 R-12 自动取消），非法转移统一拒绝并给字段级文案 |
 | 取消判责 | `services/cancellation.ts` | 附录 A 规则 1→10 顺序短路，输出唯一责任方 |
 | 双身份信用 | `services/credit.ts` | 两套分、两套流水、双日上限、幂等、0–100 钳制 |
 | 信用门槛 | `services/validation.ts` | 档位枚举 0/80/85/90/95，默认 80，发布与接单两侧校验 |
 | 列表分区 | `services/selectors.ts` | 单一状态归属函数，发单方/跑腿员共用 |
 | 申诉闭环 | `services/arbitration.ts` | 24h 内 1 次，申诉中 → 成立冲正 / 驳回维持 |
-| mock | `src/mock/**` | 覆盖全部阶段与判责结果，信用分可对账 |
+| 到期无人接单（R-12） | `services/orders.ts`、`services/selectors.ts` | `OPEN` 且 `now >= promisedDeliverAt` → `CANCELLED` + `no_runner_timeout`，双方 0 分、托管退回、幂等 |
+| 大厅过滤（R-13） | `services/selectors.ts`、`services/orders.ts` | `hallOrders / runnerTaskOrders` 硬过滤本人单，`SELF_CONTRACT` 双保险 |
+| mock | `src/mock/**` | 覆盖全部阶段与判责结果，含 R-12 过期种子单 `CE2612179015`，信用分可对账 |
 | store | `src/store/errand.ts` | 独立 storage key，旧导出零改动 |
 
 ---
@@ -100,6 +102,7 @@
 | 27 | DISPUTED | `arbitration_resume_delivering` | DELIVERING | 系统 | 同上（配送中） |
 | 28 | DISPUTED | `arbitration_resume_confirming` | CONFIRMING | 系统 | 同上（待确认） |
 | 29 | DISPUTED | `dispute_escalate` | DISPUTED | 系统 | 超 48h 未裁决 → `escalated` 升级 |
+| 30 | OPEN | `system_auto_cancel` | CANCELLED | 系统 | **R-12**：承诺送达时间已过仍无人接单，双方 0 分、托管退回 |
 
 ### 2.3 非法转移拒绝行为与文案
 
@@ -208,6 +211,34 @@
 | 4. 落位 | 责任方成立 → `arbitration_cancel` → `CANCELLED`（送错 / 未收到全额退还悬赏）；非责任方 → 按 `anomaly.fromStage` 恢复 `ACCEPTED / PICKED / DELIVERING / CONFIRMING` 继续履约；证据不足 → `arbitration_close` 留在 `DISPUTED` 待复核 |
 | 5. 超时升级 | `escalateDisputes(state, now)`：`DISPUTED` 超 48h 未裁决 → 打 `escalated` 标记，仍不自动确认 |
 
+### 3.7 到期无人接单自动取消（R-12）
+
+`autoCancelExpiredOrders(state, now)`（store 暴露 `errandActions.autoCancelExpiredOrders(now?)`）：
+
+| 项 | 规则 |
+| --- | --- |
+| 触发条件 | `stage === 'OPEN'` 且 `now >= promisedDeliverAt`（**含正好到点**；差 1 分钟不触发）；只看承诺送达时间，不看发布时间 |
+| 不触发 | `ACCEPTED / PICKED / DELIVERING / DELIVERED / CONFIRMING / DISPUTED / DONE / CANCELLED` 一律不自动取消；已接单后超时走 R-07 判责 |
+| 状态与原因 | 走唯一新转移 `OPEN --system_auto_cancel--> CANCELLED`；`order.cancelReason = 'no_runner_timeout'`，并生成 `CancellationRecord`（`initiator = 'system'`、`stageAtCancel = 'OPEN'`） |
+| 幂等 | 落位 `CANCELLED` 后不再命中；重复调用返回 `cancelled: []`，不新增流水 / 取消记录，`escrow.refundedAt` 保持首次值 |
+| 信用 | 双方各写一条 `delta = 0 / appliedDelta = 0` 的 `auto_cancel_no_runner` 流水（仅审计，不参与分值求和）；`credit_poster` / `credit_runner` 均不变 |
+| 取消率 | `stageAtCancel = 'OPEN'`，不属于 A.2-9 的「ACCEPTED 阶段发单方取消」，**不计取消次数与取消率** |
+| 托管 | `order.escrow: held → refunded`（`amount`、`heldAt`、`refundedAt`）；演示版只演示状态流转，无真实支付通道 |
+| 展示 | `cancelText(order)` → 「超时无人接单，已自动取消」；`AUTO_CANCEL_TEXT.detail` → 「已取消 · 超时无人接单」；`escrowText(order)` → 「悬赏 ¥X 已退回」；`timingText` 对 `CANCELLED` 返回空串，不再叠加「已超时」 |
+| 边界 | `promisedDeliverAt` 非有限值（脏数据）时跳过自动结算，留给人工处理，不误杀订单 |
+
+**与「已超时」「人工取消」的三方区分（前后端同一口径）**
+
+| 概念 | 载体 | 展示 | 终态 |
+| --- | --- | --- | --- |
+| 已超时 | 时效标记 `isOverdue`，不是状态 | 黄色「已超时 X 分钟」，订单仍可流转 | 否 |
+| 已取消（超时无人接单） | `CANCELLED` + `cancelReason=no_runner_timeout` | 「已取消 · 超时无人接单」+「悬赏 ¥X 已退回」 | 是 |
+| 已取消（人工） | `CANCELLED` + 具体原因码 | 「已取消 · 计划有变」等 | 是 |
+
+**触发时机（双保险）**：进「我的订单 / 抢单大厅 / 我的任务 / 订单详情」时调用一次 lazy 结算；同会话每 30 秒调用一次（`AUTO_CANCEL_CHECK_INTERVAL_MS = 30000`）。两者都幂等，重复触发只结算一次。
+
+**Mock 种子**：`CE2612179015`（`ord_open_expired`，发单方 u1，`promisedDeliverAt = now - 8 分钟`），单账号进入订单页即触发自动取消，可直接演示「已取消 · 超时无人接单 + 悬赏已退回 + 发单方/跑腿员各一条 0 分流水」。
+
 ---
 
 ## 4. 双身份信用分（附录 B）
@@ -236,6 +267,7 @@
 | `no_fault_cancel` | 无责取消 | 0 |
 | `review_given` | 主动评价发单方 | 0 |
 | `review_held` | 疑似恶意评价挂起（待申诉） | 0 |
+| `auto_cancel_no_runner` | R-12 超时无人接单自动取消（仅审计，不计日上限） | 0 |
 
 ### 4.3 发单方事件表
 
@@ -251,6 +283,7 @@
 | `review_bad_poster` | 被跑腿员评 1–2 星（附录 B.3 v1.2） | −2 |
 | `no_fault_cancel` | 无责取消 | 0 |
 | `review_given` | 主动评价跑腿员 | 0 |
+| `auto_cancel_no_runner` | R-12 超时无人接单自动取消（仅审计，不计日上限） | 0 |
 
 系统事件：`appeal_reversal`（申诉冲正，值取原流水相反数）、`legacy_carryover`（迁移补记）。
 
@@ -332,6 +365,18 @@
 - 已完成 >3 单默认折叠（`visibleCompleted` 只给 3 条）；为空时 `showCompletedPlaceholder=true`，标题不隐藏。
 - 「已完成」计数不含已取消（`counts.done` 与 `counts.cancelled` 分开）。
 
+### 7.2 抢单大厅不显示本人发布的订单（R-13）
+
+| 项 | 规则 |
+| --- | --- |
+| 过滤口径 | `hallOrders(orders, viewerId, now)` 与 `runnerTaskOrders(orders, runnerId)` 一律排除 `order.posterId === 当前用户` 的订单 |
+| 不置灰 | 本人单**不返回**，不做「自己的单」置灰卡片、不占排序位、不计入大厅空态以外的任何计数 |
+| 大厅附加条件 | 仅 `OPEN` 且 `now <= promisedDeliverAt`（已超时单交给 R-12 结算，不再出现在大厅） |
+| 计数一致 | 页头计数直接用 `hallOrders(...).length`（store 的 `errandHelpers.hall` / `hallCount` 同源），任务列表计数来自 `runnerTaskOrders` 的 `buildOrderSections`，列表与计数天然一致 |
+| 双保险 | 接单接口仍校验 `posterId === runnerId` → 返回 `SELF_CONTRACT`，订单状态与信用分不变 |
+| 发单方视角 | 不受影响：本人订单完整出现在「我的订单」两个分区，可取消、可查看进度 |
+| 空态文案 | 「附近暂时没有可接的订单」，不得出现「已隐藏你的订单」这类解释内部规则的文案 |
+
 ---
 
 ## 8. 定位与预计送达时间（P1）
@@ -358,6 +403,7 @@
 | `markDelivered(state, { orderId, runnerId, now, evidence? })` | 送达照片必填 | `{ state, order }` | `EVIDENCE_REQUIRED` `ILLEGAL_TRANSITION` |
 | `confirmOrder(state, { orderId, posterId, now })` | — | `{ state, order, ledgerIds }` | `NOT_PARTICIPANT` `CONFIRM_NOT_ALLOWED` `ANOMALY_PENDING` |
 | `autoConfirmDue(state, now)` | — | `{ state, confirmed[], ledgerIds[] }` | 无（幂等；跳过争议中 / 申诉中 / 评价挂起订单） |
+| `autoCancelExpiredOrders(state, now)` | **R-12**：OPEN 到期无人接单自动取消，进页面 / 30s 轮询调用 | `{ state, cancelled[], ledgerIds[], records[] }` | 无（幂等；重复调用 `cancelled=[]`） |
 | `cancelOrder(state, input)` | `CancelOrderInput` | `{ state, order, decision, record }` | `CANCEL_NOT_ALLOWED` `CANCEL_REASON_INVALID` `EVIDENCE_REQUIRED` `TERMINAL_STATE` |
 | `rateOrder(state, { orderId, by, stars, tags?, comment?, now })` | — | `{ state, order, targetDelta, selfDelta, ratingHeld }` | `RATING_NOT_ALLOWED` `ALREADY_RATED` `NOT_PARTICIPANT` |
 | `resolveRatingHold(state, { orderId, malicious, note, now })` | 平台复核疑似评价 | `{ state, order, ledgerIds }` | `ORDER_NOT_FOUND` `APPEAL_NOT_PENDING` |
@@ -413,7 +459,12 @@
 | `sectionOfStage(stage)` / `listSectionOf(order)` | `'active' \| 'completed'` |
 | `buildOrderSections(orders, { view, now, expanded? })` | 两个分区 + `counts` + `completedCollapsed` + `showCompletedPlaceholder` + `visibleCompleted` |
 | `summaryText(counts, view)` | 页头文案，与分区数量一致 |
-| `ordersOfPoster` / `ordersOfRunner` / `openOrders` | 身份过滤 |
+| `ordersOfPoster` / `ordersOfRunner` / `openOrders` | 身份过滤（`openOrders` 不做本人单过滤，页面请用 `hallOrders`） |
+| `hallOrders(orders, viewerId, now)` | **R-13** 大厅：`OPEN` + 未过承诺时间 + 排除本人发布，已超时单不返回 |
+| `runnerTaskOrders(orders, runnerId)` | **R-13** 我的任务：本人接的单，排除本人发布的单 |
+| `isOwnPost(order, userId)` | 是否为本人发布（双保险判断） |
+| `isAutoCancelled(order)` / `cancelText(order)` | R-12 判定与「超时无人接单，已自动取消」文案（人工取消返回「已取消 · 原因」） |
+| `escrowText(order)` | 托管文案：`悬赏 ¥X 已退回` / `已结算` / `托管中` |
 | `canAcceptCard(order, score, now)` | 大厅卡片是否可接 |
 | `timingPhaseOf(stage)` | `'pending' \| 'delivered' \| 'disputed' \| 'closed'` |
 | `lateMinutesOf(order)` | 已送达且存在 `deliveredAt` 才返回分钟数，否则 `undefined` |
@@ -439,10 +490,10 @@ import { useErrandState, errandActions, errandHelpers } from '../../store/errand
 | --- | --- |
 | `useErrandState()` | React hook，订阅新数据层（独立 storage key `campus_errand_rules_v3`） |
 | `getErrandState()` / `subscribeErrand(fn)` | 非 hook 用法 |
-| `errandActions.publishOrder / acceptOrder / pickOrder / startDelivery / markDelivered / confirmOrder / autoConfirm / cancelOrder / rateOrder / raiseAnomaly / resolveAnomaly / escalateDisputes / submitAppeal / resolveAppeal / resolveRatingHold / setCreditRequirement` | 包装领域函数并持久化，返回同一个 `RuleResult` |
+| `errandActions.publishOrder / acceptOrder / pickOrder / startDelivery / markDelivered / confirmOrder / autoConfirm / autoCancelExpiredOrders / cancelOrder / rateOrder / raiseAnomaly / resolveAnomaly / escalateDisputes / submitAppeal / resolveAppeal / resolveRatingHold / setCreditRequirement` | 包装领域函数并持久化，返回同一个 `RuleResult` |
 | `errandActions.importLegacy(legacy, now)` | 导入旧 store 状态并完成类型迁移，返回迁移报告 |
 | `errandActions.resetDemo()` / `clearOrders()` | 重置演示数据 / 清空订单保留信用 |
-| `errandHelpers.posterSections / runnerSections / hall / credits / creditHistory / account / accounts / disputes / order` | 页面取数便捷函数；`account(userId)` 只返回当前账号两套分，`disputes()` 给仲裁台 |
+| `errandHelpers.posterSections / runnerSections / hall / hallCount / runnerTasks / credits / creditHistory / account / accounts / disputes / order` | 页面取数便捷函数；`hall(me, now)` 已按 R-13 过滤本人单与已超时单，`hallCount` 与其同源；`account(userId)` 只返回当前账号两套分 |
 
 ### 9.8 错误码与提示文案
 
@@ -543,6 +594,49 @@ const res = errandActions.resolveAnomaly({
 
 页面建议：进入仲裁台时调用一次 `errandActions.escalateDisputes()`，并展示 `errandHelpers.disputes(state)` 中 `escalated` 的订单置顶。
 
+### 9.10 R-12 / R-13 前端接入（FE 本轮）
+
+#### 9.10.1 到期无人接单自动取消：`errandActions.autoCancelExpiredOrders(now?)`
+
+| 项 | 说明 |
+| --- | --- |
+| 入参 | `now?: number`，缺省 `Date.now()`；演示「快进到超时」时显式传入推进后的时间 |
+| 返回 | `data: { state, cancelled: string[], ledgerIds: string[], records: CancellationRecord[] }` |
+| 文案 | `message`：「已自动取消 N 单超时无人接单订单」；无新增：「没有超时无人接单的订单」 |
+| 幂等 | 同一订单重复触发不会重复结算：第二次 `cancelled = []`、`ledgerIds = []`、`records = []`，`escrow.refundedAt` 不变 |
+| 建议调用 | ① 进入「我的订单 / 抢单大厅 / 我的任务 / 订单详情」时 `useEffect` 调用一次（lazy 结算）；② 同会话 `setInterval(() => errandActions.autoCancelExpiredOrders(), AUTO_CANCEL_CHECK_INTERVAL_MS)`（30 秒）并在离开页面时 `clearInterval` |
+| 卡片展示 | `orderFlags(order, now)`：`autoCancelled=true` 时用 `cancelText`（「超时无人接单，已自动取消」）与 `escrowText`（「悬赏 ¥X 已退回」）；`timingText` 此时为空串，不要再渲染「已超时」 |
+| 详情展示 | 状态条 `AUTO_CANCEL_TEXT.detail`（「已取消 · 超时无人接单」）+ 原因行 + 悬赏退回行；**不展示申诉入口**（双方无责） |
+| 大厅联动 | 该单落位 `CANCELLED` 后自动从大厅与任务列表消失，无需额外处理 |
+
+```ts
+import { errandActions, errandHelpers, useErrandState } from '../../store/errand'
+import { AUTO_CANCEL_CHECK_INTERVAL_MS } from '../../services/constants'
+
+const state = useErrandState()
+useEffect(() => {
+  errandActions.autoCancelExpiredOrders()
+  const timer = setInterval(() => errandActions.autoCancelExpiredOrders(), AUTO_CANCEL_CHECK_INTERVAL_MS)
+  return () => clearInterval(timer)
+}, [])
+```
+
+#### 9.10.2 大厅与任务列表：`errandHelpers.hall / hallCount / runnerTasks`
+
+| 项 | 说明 |
+| --- | --- |
+| `hall(state, userId, now)` | 已按 R-13 硬过滤本人发布的单与已超时单；返回卡片数组，每项 `{ order, runnerScore, canAccept, creditBlocked, creditHint, creditDetail }` |
+| `hallCount(state, userId, now)` | 与 `hall` 同源的长度，页头计数直接用它，保证计数与卡片一致 |
+| `runnerTasks(state, userId)` | 本人作为跑腿员的单（排除本人发布的单），用于任务列表与 `buildOrderSections` 统计 |
+| 空态 | 大厅为空显示「附近暂时没有可接的订单」，不要出现「已隐藏你的订单」 |
+| 双保险 | 即使前端被绕过，`acceptOrder` 仍返回 `SELF_CONTRACT`「不能接自己发布的订单」 |
+
+```ts
+const cards = errandHelpers.hall(state, me.id, now)
+const headerCount = errandHelpers.hallCount(state, me.id, now) // === cards.length
+const tasks = errandHelpers.runnerTasks(state, me.id)
+```
+
 ---
 
 ## 10. 验证
@@ -564,7 +658,7 @@ npx tsc --noEmit
 npm run build:h5
 ```
 
-### 10.2 覆盖范围（67 个用例）
+### 10.2 覆盖范围（71 个用例）
 
 金额上下限（3/100 边界、2/101 拒绝）、时限（15/1441、24h 与 22:00 冲突）、22:00 截单（21:00 / 21:50+30 / 22:30 / 06:59 / 07:00）、三类需求与 express 迁移、代买必填与代送必填、信用档位（0/80/85/90/95、88/105 拒绝）、门槛边界（95 可接 / 94 差 1 分）、发布与接单两侧校验、门槛锁定、完整状态链路、送达≠完成、非法转移（越级/越权/终态）、配送中取消拦截、24h 自动确认边界（差 1 分钟 / 满 24 小时）、重复确认、送达照片必填、并发接单与幂等、自接自单/超时/冻结/夜间拦截、取消规则 A.2-1～A.2-10（含 15 分钟宽限边界、损坏证据不足、7 日第 3 次叠加）、申诉（受理 / 冲正 / 超时 / 重复）、仲裁未收到 −10 与全额赔付、信用幂等、日上限（+6 / +4）、钳制（0 / 100）、双身份隔离、对账、互评只改被评方、分区归属与排序/折叠/占位、超时置顶、三段式仲裁字段、mock 数据自检。
 
@@ -572,12 +666,14 @@ QA 二轮回归新增：争议中不自动确认、已完成 24h 内可申诉并
 
 QA 四轮回归新增：超时口径五种边界（刚好按时、迟到 1 分钟、未送达超时、已送达未超时、缺 `deliveredAt`）+ mock 订单 9005 / 9006 回归。
 
+QA 五轮（规格 v1.3）新增：R-12 差 1 分钟不取消 / 正好到点取消、已接单不自动取消、重复调用幂等（只结算一次、托管只退回一次）、双方 0 分流水、取消记录 `stageAtCancel=OPEN` 不计取消率、`cancelText / escrowText / flags` 文案；R-13 大厅过滤本人单后列表与计数一致、已超时单不进大厅、任务列表排除自单、`SELF_CONTRACT` 双保险。
+
 QA 三轮回归新增：正向加分流水不可申诉（含 `reverseLedger` 直接拒绝）、扣分流水申诉冲正且正向流水不被反转、异常进入 `DISPUTED`、超时 / 损坏 / 送错三类裁决出口、非责任方暂扣自动冲正、争议单不自动确认 + 48h 升级、非争议状态不可直接裁决、发单方差评 `review_bad_poster` −2。
 
 ### 10.3 实测结果
 
 ```
-规则验证：67/67 通过
+规则验证：71/71 通过
 全部通过 ✅
 ```
 

@@ -237,6 +237,12 @@ const buildOrder = (seed: MockOrderSeed): ErrandOrder => {
     completedAt: seed.completedAt,
     cancelledAt: seed.cancelledAt,
     lateMinutes: seed.lateMinutes,
+    escrow:
+      seed.stage === 'DONE'
+        ? { status: 'settled', amount: seed.bounty, heldAt: seed.createdAt, settledAt: seed.completedAt }
+        : seed.stage === 'CANCELLED'
+        ? { status: 'refunded', amount: seed.bounty, heldAt: seed.createdAt, refundedAt: seed.cancelledAt || seed.createdAt }
+        : { status: 'held', amount: seed.bounty, heldAt: seed.createdAt },
     distanceKm: seed.distanceKm || { pickup: 0.6, total: 1.8 },
     goods: seed.goods,
     estimatedGoodsPrice: seed.estimatedGoodsPrice,
@@ -391,6 +397,23 @@ export const buildMockErrandState = (now = Date.now()): MockBuildResult => {
       ],
       estimatedGoodsPrice: 10,
       distanceKm: { pickup: 0.7, total: 2.2 }
+    }),
+    buildOrder({
+      id: 'ord_open_expired',
+      no: 'CE2612179015',
+      type: 'takeout',
+      title: '奶茶送到竹园 5 号楼楼下（已过承诺时间）',
+      desc: '少冰半糖，两杯装一袋，一直没人接单。',
+      posterId: 'u1',
+      bounty: 7,
+      creditRequirement: 80,
+      stage: 'OPEN',
+      createdAt: now - 48 * MIN,
+      promisedDeliverAt: now - 8 * MIN,
+      pickupAddress: '茶百道（南门）',
+      pickupNote: '取餐号 302',
+      dropoffAddress: '竹园 5 号楼 · 楼下交接点',
+      distanceKm: { pickup: 0.8, total: 1.5 }
     }),
     buildOrder({
       id: 'ord_accepted_deliver',

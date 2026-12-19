@@ -64,7 +64,9 @@ export default function OrderCard({
       </View>
 
       <View className="order-card__tags">
-        {flags.timingText ? (
+        {flags.autoCancelled ? (
+          <View className="mini-tag mini-tag--warn">{flags.cancelText}</View>
+        ) : flags.timingText ? (
           <View
             className={`mini-tag ${
               flags.timingText === '按时送达'
@@ -77,11 +79,14 @@ export default function OrderCard({
             {flags.timingText}
           </View>
         ) : null}
+        {flags.autoCancelled && flags.escrowText ? (
+          <View className="mini-tag mini-tag--ok">{flags.escrowText}</View>
+        ) : null}
         {flags.awaitingConfirm ? (
           <View className="mini-tag mini-tag--warn">待发单方确认收货</View>
         ) : null}
         {flags.disputed ? <View className="mini-tag mini-tag--danger">争议待判定</View> : null}
-        {order.stage === 'CANCELLED' && order.cancellation ? (
+        {order.stage === 'CANCELLED' && !flags.autoCancelled && order.cancellation ? (
           <View className="mini-tag mini-tag--warn">
             已取消 · 责任方 {order.cancellation.responsible}
           </View>

@@ -3,7 +3,7 @@ import Taro from '@tarojs/taro'
 import { useEffect, useMemo, useState } from 'react'
 import type { ErrandType } from '../../services/types'
 import { ERRAND_TYPE_META, ERRAND_TYPES } from '../../services/constants'
-import { buildOrderSections, ordersOfPoster, ordersOfRunner, summaryText } from '../../services/selectors'
+import { buildOrderSections, ordersOfPoster, summaryText } from '../../services/selectors'
 import { getScore } from '../../services/credit'
 import { useErrandState, errandActions, errandHelpers, defaultPoster, defaultRunner } from '../../store/errand'
 import type { AcceptCreditCheck } from '../../services/validation'
@@ -14,7 +14,16 @@ import PageGate from '../../components/PageGate'
 import Sheet from '../../components/Sheet'
 import Toast from '../../components/Toast'
 import { Empty, SectionHeader, Stat } from '../../components/Common'
-import { loadUiRole, roleLabel, saveUiRole, showToast, useNow, usePageGate, type UiRole } from '../../components/ui'
+import {
+  loadUiRole,
+  roleLabel,
+  saveUiRole,
+  showToast,
+  useAutoCancelExpired,
+  useNow,
+  usePageGate,
+  type UiRole
+} from '../../components/ui'
 import './index.scss'
 
 type PosterTab = 'orders' | 'mine'
@@ -24,6 +33,8 @@ export default function Index() {
   const state = useErrandState()
   const now = useNow()
   const gate = usePageGate()
+  // R-12：进页结算 + 有 OPEN 单时每 30 秒复查
+  useAutoCancelExpired()
   const [role, setRole] = useState<UiRole>(loadUiRole)
   const [posterTab, setPosterTab] = useState<PosterTab>('orders')
   const [runnerTab, setRunnerTab] = useState<RunnerTab>('hall')
@@ -60,12 +71,15 @@ export default function Index() {
 
   const runnerSections = useMemo(
     () =>
-      buildOrderSections(gate.forced === 'empty' ? [] : ordersOfRunner(state.orders, defaultRunner.id), {
-        view: 'runner',
-        now,
-        expanded
-      }),
-    [state.orders, now, expanded, gate.forced]
+      buildOrderSections(
+        gate.forced === 'empty' ? [] : errandHelpers.runnerTasks(state, defaultRunner.id),
+        {
+          view: 'runner',
+          now,
+          expanded
+        }
+      ),
+    [state, now, expanded, gate.forced]
   )
 
   const hall = useMemo(() => {
@@ -74,6 +88,12 @@ export default function Index() {
     const filtered = hallType === 'all' ? list : list.filter((item) => item.order.type === hallType)
     return [...filtered].sort((a, b) => a.order.promisedDeliverAt - b.order.promisedDeliverAt)
   }, [state, now, hallType, gate.forced])
+
+  // 与 hall() 同源，用于「筛选后 / 全部」计数对照
+  const hallTotal = useMemo(
+    () => (gate.forced === 'empty' ? 0 : errandHelpers.hallCount(state, defaultRunner.id, now)),
+    [state, now, gate.forced]
+  )
 
   const switchRole = (next: UiRole) => {
     setRole(next)
@@ -309,7 +329,8 @@ export default function Index() {
             <View>
               <View className="summary-bar">
                 <Text className="summary-bar__text">
-                  {hall.length} 条待接单 · 跑腿信用 {runnerScore}
+                  {hall.length} 条待接单
+                  {hallType === 'all' ? '' : `（全部 ${hallTotal} 条）`} · 跑腿信用 {runnerScore}
                 </Text>
                 <Text className="summary-bar__tag">按最晚送达时间排序</Text>
               </View>
@@ -333,46 +354,41 @@ export default function Index() {
               </View>
 
               {hall.length ? (
-                hall.map((item) => {
-                  const overdue = now > item.order.promisedDeliverAt
-                  return (
-                    <OrderCard
-                      key={item.order.id}
-                      order={item.order}
-                      now={now}
-                      role="runner"
-                      highlight={!item.canAccept}
-                      onClick={() => openOrder(item.order.id)}
-                      action={
-                        item.creditBlocked ? (
-                          <View
-                            className="btn btn--sm btn--danger"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              setShortfall(item.creditDetail)
-                            }}
-                          >
-                            信用不足
-                          </View>
-                        ) : item.order.posterId === defaultRunner.id ? (
-                          <View className="btn btn--sm btn--disabled">自己的单</View>
-                        ) : overdue ? (
-                          <View className="btn btn--sm btn--disabled">已超时</View>
-                        ) : (
-                          <View
-                            className="btn btn--sm btn--primary"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              accept(item.order.id, item.order.revision)
-                            }}
-                          >
-                            立即接单
-                          </View>
-                        )
-                      }
-                    />
-                  )
-                })
+                hall.map((item) => (
+                  <OrderCard
+                    key={item.order.id}
+                    order={item.order}
+                    now={now}
+                    role="runner"
+                    highlight={!item.canAccept}
+                    onClick={() => openOrder(item.order.id)}
+                    action={
+                      item.creditBlocked ? (
+                        <View
+                          className="btn btn--sm btn--danger"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setShortfall(item.creditDetail)
+                          }}
+                        >
+                          信用不足
+                        </View>
+                      ) : item.canAccept ? (
+                        <View
+                          className="btn btn--sm btn--primary"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            accept(item.order.id, item.order.revision)
+                          }}
+                        >
+                          立即接单
+                        </View>
+                      ) : (
+                        <View className="btn btn--sm btn--disabled">暂不可接</View>
+                      )
+                    }
+                  />
+                ))
               ) : (
                 <Empty text="大厅暂时没有可接订单" hint="换个类型筛选，或回到订单页发一单" />
               )}

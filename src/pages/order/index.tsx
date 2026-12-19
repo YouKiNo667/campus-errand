@@ -45,7 +45,7 @@ import CancelSheet from '../../components/CancelSheet'
 import AppealSheet from '../../components/AppealSheet'
 import Toast from '../../components/Toast'
 import { StatusPill, TypeBadge } from '../../components/Common'
-import { loadUiRole, roleLabel, showToast, useNow, usePageGate } from '../../components/ui'
+import { loadUiRole, roleLabel, showToast, useAutoCancelExpired, useNow, usePageGate } from '../../components/ui'
 import './order.scss'
 
 const RATING_TAGS = ['准时', '沟通清楚', '态度好', '包装完好', '有礼貌']
@@ -91,6 +91,8 @@ export default function OrderDetail() {
   const state = useErrandState()
   const now = useNow()
   const gate = usePageGate()
+  // R-12：详情页同样进页结算，避免从消息/实验室直达时看到过期 OPEN 单
+  useAutoCancelExpired()
   const role = loadUiRole() as PartyId
   const order = id ? errandHelpers.order(state, id) : undefined
 
@@ -446,6 +448,12 @@ export default function OrderDetail() {
                 {fmtDateTime(flags.autoConfirmDeadline)} 自动确认（送达满 {AUTO_CONFIRM_HOURS} 小时）。
               </View>
             ) : null}
+            {flags.autoCancelled ? (
+              <View className="inline-alert">
+                {flags.cancelText}
+                {flags.escrowText ? ` · ${flags.escrowText}` : ''}
+              </View>
+            ) : null}
             {order.anomaly && order.anomaly.pending ? (
               <View className="inline-alert inline-alert--danger">
                 争议待判定：{ANOMALY_META[order.anomaly.kind].label} · {order.anomaly.claim}
@@ -616,7 +624,14 @@ export default function OrderDetail() {
               </View>
               <View className="kv">
                 <Text className="kv__key">悬赏金额</Text>
-                <Text className="kv__value kv__value--gold">{money(order.bounty)}（平台托管）</Text>
+                <Text className="kv__value kv__value--gold">
+                  {money(order.bounty)}
+                  {order.escrow?.status === 'refunded'
+                    ? '（已退回）'
+                    : order.escrow?.status === 'settled'
+                    ? '（已结算）'
+                    : '（平台托管）'}
+                </Text>
               </View>
               <View className="kv">
                 <Text className="kv__key">发单方</Text>

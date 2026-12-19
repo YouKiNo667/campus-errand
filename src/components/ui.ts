@@ -5,7 +5,9 @@
  * - 五态自检（正常 / 空 / 加载 / 错误 / 超时）
  */
 import Taro from '@tarojs/taro'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { AUTO_CANCEL_CHECK_INTERVAL_MS } from '../services/constants'
+import { errandActions, useErrandState } from '../store/errand'
 
 export type UiRole = 'poster' | 'runner'
 export type GatePhase = 'loading' | 'error' | 'timeout' | 'ready'
@@ -140,3 +142,35 @@ export const usePageGate = (delay = 460) => {
 }
 
 export const roleLabel = (role: UiRole) => (role === 'poster' ? '发单方' : '跑腿员')
+
+/**
+ * R-12：进入页面即结算一次「超时无人接单」；只要还存在 OPEN 单，每 30 秒再结算一次。
+ * 业务判定全部在 src/services，这里只负责触发与提示。
+ */
+export const useAutoCancelExpired = () => {
+  const state = useErrandState()
+  const hasOpen = state.orders.some((order) => order.stage === 'OPEN')
+
+  const run = useCallback(() => {
+    const res = errandActions.autoCancelExpiredOrders(Date.now())
+    if (res.ok && res.data.cancelled.length) {
+      showToast(
+        `R-12 已自动取消 ${res.data.cancelled.length} 单超时无人接单，悬赏已原路退回`,
+        'success'
+      )
+    }
+    return res
+  }, [])
+
+  useEffect(() => {
+    run()
+  }, [run])
+
+  useEffect(() => {
+    if (!hasOpen) return
+    const timer = setInterval(run, AUTO_CANCEL_CHECK_INTERVAL_MS)
+    return () => clearInterval(timer)
+  }, [hasOpen, run])
+
+  return run
+}

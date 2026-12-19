@@ -191,6 +191,13 @@ export const CANCEL_REASON_META: Record<CancelReasonCode, CancelReasonMeta> = {
     stages: ['OPEN'],
     initiators: ['poster']
   },
+  // R-12：系统专用原因，双方不可手动选择（initiators 为空即人工不可用）
+  no_runner_timeout: {
+    code: 'no_runner_timeout',
+    label: '超时无人接单',
+    stages: ['OPEN'],
+    initiators: []
+  },
   plan_changed: { code: 'plan_changed', label: '计划有变' },
   poster_info_wrong: { code: 'poster_info_wrong', label: '发单信息有误 / 地址错误' },
   runner_timeout: {
@@ -212,6 +219,7 @@ export const CANCEL_REASON_META: Record<CancelReasonCode, CancelReasonMeta> = {
   other: { code: 'other', label: '其他', requireText: true }
 }
 
+/** 用户可选的取消原因（R-12 的 no_runner_timeout 仅系统使用，不进入选择列表） */
 export const CANCEL_REASON_CODES: CancelReasonCode[] = [
   'no_runner',
   'plan_changed',
@@ -222,10 +230,12 @@ export const CANCEL_REASON_CODES: CancelReasonCode[] = [
   'other'
 ]
 
-export const CANCEL_REASON_LABEL: Record<CancelReasonCode, string> = CANCEL_REASON_CODES.reduce(
-  (acc, code) => ({ ...acc, [code]: CANCEL_REASON_META[code].label }),
-  {} as Record<CancelReasonCode, string>
-)
+export const CANCEL_REASON_LABEL: Record<CancelReasonCode, string> = (
+  Object.keys(CANCEL_REASON_META) as CancelReasonCode[]
+).reduce((acc, code) => ({ ...acc, [code]: CANCEL_REASON_META[code].label }), {} as Record<
+  CancelReasonCode,
+  string
+>)
 
 /** 各阶段取消证据要求（A.4） */
 export interface EvidenceRequirement {
@@ -309,6 +319,13 @@ export const CREDIT_EVENT_RULES: CreditEventRule[] = [
     delta: 0,
     label: '疑似恶意评价，暂不计分（待申诉）'
   },
+  {
+    role: 'runner',
+    event: 'auto_cancel_no_runner',
+    delta: 0,
+    label: '超时无人接单自动取消（0 分，仅审计）',
+    countsTowardDailyCap: false
+  },
   { role: 'runner', event: 'runner_timeout_fault', delta: -3, label: '判责：跑腿员超时 / 失联' },
   { role: 'runner', event: 'damage_confirmed', delta: -3, label: '判责：物品损坏且证据成立' },
   // 发单方（B.3）
@@ -322,6 +339,13 @@ export const CREDIT_EVENT_RULES: CreditEventRule[] = [
   { role: 'poster', event: 'review_bad_poster', delta: -2, label: '被跑腿员评 1—2 星（附录 B.3）' },
   { role: 'poster', event: 'no_fault_cancel', delta: 0, label: '无责取消' },
   { role: 'poster', event: 'review_given', delta: 0, label: '发单方主动评价跑腿员' },
+  {
+    role: 'poster',
+    event: 'auto_cancel_no_runner',
+    delta: 0,
+    label: '超时无人接单自动取消（0 分，仅审计）',
+    countsTowardDailyCap: false
+  },
   {
     role: 'poster',
     event: 'review_held',
@@ -405,6 +429,19 @@ export const SUSPICIOUS_REVIEW = {
 
 /** 争议单超过该时长未裁决 → 标记升级人工介入（不会自动确认） */
 export const DISPUTE_ESCALATE_HOURS = 48
+
+/** R-12：进页面结算 + 同会话 30 秒轮询（演示版；生产以后端定时任务为事实源） */
+export const AUTO_CANCEL_CHECK_INTERVAL_MS = 30 * 1000
+
+/** R-12 统一展示文案，页面与文档共用，避免各处自造措辞 */
+export const AUTO_CANCEL_TEXT = {
+  /** 订单卡片 / 列表副文案 */
+  card: '超时无人接单，已自动取消',
+  /** 订单详情状态条 */
+  detail: '已取消 · 超时无人接单',
+  /** 悬赏退回行 */
+  refunded: '已退回'
+} as const
 
 /** 新数据层本地存储键（与旧 store 的 campus_errand_state_v2 完全隔离） */
 export const ERRAND_STORAGE_KEY = 'campus_errand_rules_v3'

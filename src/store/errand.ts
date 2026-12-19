@@ -14,6 +14,7 @@ import type {
 import { ERRAND_STATE_VERSION, ERRAND_STORAGE_KEY } from '../services/constants'
 import {
   acceptOrder as acceptOrderOp,
+  autoCancelExpiredOrders as autoCancelExpiredOrdersOp,
   autoConfirmDue,
   cancelOrder as cancelOrderOp,
   confirmOrder as confirmOrderOp,
@@ -38,9 +39,10 @@ import {
   buildOrderSections,
   canAcceptCard,
   disputedOrders,
-  openOrders,
+  hallOrders,
   ordersOfPoster,
-  ordersOfRunner
+  ordersOfRunner,
+  runnerTaskOrders
 } from '../services/selectors'
 import { checkRunnerCredit, creditRequirementCardText } from '../services/validation'
 import { buildMockErrandState, DEFAULT_ACCOUNT, MOCK_ACCOUNTS } from '../mock'
@@ -203,6 +205,14 @@ export const errandActions = {
     return commitResult(autoConfirmDue(state, now))
   },
 
+  /**
+   * R-12 到期无人接单自动取消：进入订单/大厅/任务/详情页时调用一次，
+   * 配合 30 秒轮询（AUTO_CANCEL_CHECK_INTERVAL_MS）即为演示版双保险；重复调用幂等。
+   */
+  autoCancelExpiredOrders(now = Date.now()) {
+    return commitResult(autoCancelExpiredOrdersOp(state, now))
+  },
+
   cancelOrder(input: CancelOrderInput) {
     return commitResult(cancelOrderOp(state, input))
   },
@@ -293,16 +303,19 @@ export const errandHelpers = {
     })
   },
   runnerSections(d: ErrandState, runnerId: string, now: number, expanded = false) {
-    return buildOrderSections(ordersOfRunner(d.orders, runnerId), {
+    return buildOrderSections(runnerTaskOrders(d.orders, runnerId), {
       view: 'runner',
       now,
       expanded
     })
   },
-  /** 抢单大厅：OPEN 订单 + 是否可接 + 置灰卡片文案 */
+  /**
+   * R-13 抢单大厅：硬过滤本人发布的单与已超时单，不返回置灰自单；
+   * 页头计数直接用返回数组长度（hallCount 与之同源）。
+   */
   hall(d: ErrandState, runnerId: string, now: number) {
     const score = getScore(d.credit, runnerId, 'runner')
-    return openOrders(d.orders).map((order) => {
+    return hallOrders(d.orders, runnerId, now).map((order) => {
       const credit = checkRunnerCredit(order, score)
       return {
         order,
@@ -313,6 +326,14 @@ export const errandHelpers = {
         creditDetail: credit.ok ? null : credit
       }
     })
+  },
+  /** 大厅页头计数：与 hall() 同源，过滤自单后计数与卡片天然一致 */
+  hallCount(d: ErrandState, runnerId: string, now: number) {
+    return hallOrders(d.orders, runnerId, now).length
+  },
+  /** R-13 我的任务：本人作为跑腿员的单（排除本人发布的单） */
+  runnerTasks(d: ErrandState, runnerId: string) {
+    return runnerTaskOrders(d.orders, runnerId)
   },
   credits(d: ErrandState, userId: string) {
     return {
