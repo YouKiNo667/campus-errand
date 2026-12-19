@@ -3,7 +3,7 @@
  * 只做数据层，不含任何 UI。
  */
 import type { ErrandOrder, OrderStage } from './types'
-import { POSTER_ACTIVE_PRIORITY, STAGE_META } from './constants'
+import { AUTO_CANCEL_TEXT, CANCEL_REASON_LABEL, POSTER_ACTIVE_PRIORITY, STAGE_META } from './constants'
 
 export type ListSection = 'active' | 'completed'
 
@@ -193,8 +193,50 @@ export const ordersOfPoster = (orders: ErrandOrder[], posterId: string) =>
 export const ordersOfRunner = (orders: ErrandOrder[], runnerId: string) =>
   orders.filter((o) => o.runnerId === runnerId)
 
-/** 抢单大厅：仍停留在 OPEN 且未超时的订单 */
+/** 抢单大厅：仍停留在 OPEN 且未超时的订单（R-13 请用 hallOrders 做本人单硬过滤） */
 export const openOrders = (orders: ErrandOrder[]) => orders.filter((o) => o.stage === 'OPEN')
+
+/**
+ * R-13 抢单大厅：只返回「可被当前用户接」的订单。
+ * 硬过滤掉本人发布的单（不返回置灰卡片、不占排序位、不计入页头计数），
+ * 并排除已过承诺时间的单（已超时单由 R-12 结算，不再出现在大厅）。
+ */
+export const hallOrders = (orders: ErrandOrder[], viewerId: string, now: number) =>
+  orders.filter(
+    (o) => o.stage === 'OPEN' && o.posterId !== viewerId && now <= o.promisedDeliverAt
+  )
+
+/** R-13 我的任务：本人作为跑腿员的单，同时排除本人发布的单（与接口 SELF_CONTRACT 双保险） */
+export const runnerTaskOrders = (orders: ErrandOrder[], runnerId: string) =>
+  orders.filter((o) => o.runnerId === runnerId && o.posterId !== runnerId)
+
+/** R-13 双保险判断：当前用户是否为该单发单方 */
+export const isOwnPost = (order: Pick<ErrandOrder, 'posterId'>, userId: string) =>
+  order.posterId === userId
+
+/** R-12：是否为「超时无人接单」自动取消 */
+export const isAutoCancelled = (order: Pick<ErrandOrder, 'stage' | 'cancelReason'>) =>
+  order.stage === 'CANCELLED' && order.cancelReason === 'no_runner_timeout'
+
+/** 已取消订单的展示文案（区分 R-12 与人工取消）；非取消单返回空串 */
+export const cancelText = (
+  order: Pick<ErrandOrder, 'stage' | 'cancelReason' | 'cancellation'>
+): string => {
+  if (order.stage !== 'CANCELLED') return ''
+  if (isAutoCancelled(order)) return AUTO_CANCEL_TEXT.card
+  const code = order.cancelReason || order.cancellation?.reasonCode
+  return code ? `已取消 · ${CANCEL_REASON_LABEL[code]}` : '已取消'
+}
+
+/** 托管悬赏展示文案（无托管字段返回空串） */
+export const escrowText = (order: Pick<ErrandOrder, 'escrow'>): string => {
+  if (!order.escrow) return ''
+  if (order.escrow.status === 'refunded') {
+    return `悬赏 ¥${order.escrow.amount} ${AUTO_CANCEL_TEXT.refunded}`
+  }
+  if (order.escrow.status === 'settled') return `悬赏 ¥${order.escrow.amount} 已结算`
+  return `悬赏 ¥${order.escrow.amount} 托管中`
+}
 
 export const canAcceptCard = (order: ErrandOrder, runnerScore: number, now: number) =>
   order.stage === 'OPEN' &&
@@ -212,6 +254,10 @@ export const orderFlags = (order: ErrandOrder, now: number) => ({
       ? order.deliveredAt + 24 * 3600000
       : undefined,
   cancelled: order.stage === 'CANCELLED',
+  /** R-12：超时无人接单自动取消（页面显示「超时无人接单，已自动取消」） */
+  autoCancelled: isAutoCancelled(order),
+  cancelText: cancelText(order),
+  escrowText: escrowText(order),
   disputed: order.stage === 'DISPUTED' || (!!order.anomaly && order.anomaly.pending),
   escalated: !!order.anomaly?.escalated
 })

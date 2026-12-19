@@ -20,6 +20,7 @@ import type {
 } from './types'
 import {
   ANOMALY_META,
+  AUTO_CANCEL_TEXT,
   AUTO_CONFIRM_HOURS,
   CANCELLATION_EVIDENCE,
   CANCEL_REASON_LABEL,
@@ -45,6 +46,7 @@ import {
 } from './validation'
 import { ensureUser, getScore, grantCredit, reverseLedger } from './credit'
 import {
+  buildVerdict,
   checkCancelEvidence,
   decideCancellation,
   type CancelDecision
@@ -143,6 +145,8 @@ export const publishOrder = (
     stage: 'OPEN',
     createdAt: now,
     promisedDeliverAt: promised.data,
+    /** 发布即托管悬赏（演示版仅状态流转），自动取消时原路退回 */
+    escrow: { status: 'held', amount: input.bounty, heldAt: now },
     goods: input.goods as OrderGoodsItem[] | undefined,
     estimatedGoodsPrice: input.estimatedGoodsPrice,
     evidence: [],
@@ -435,8 +439,22 @@ const settleDone = (
       if (posterRes.ok) ledgerIds.push(posterRes.data.entry.id)
     }
   }
+  order.escrow = {
+    status: 'settled',
+    amount: order.escrow?.amount ?? order.bounty,
+    heldAt: order.escrow?.heldAt ?? order.createdAt,
+    settledAt: now
+  }
   return { state: next, ledgerIds }
 }
+
+/** 悬赏托管退回（R-12 / 人工取消）：取消落位时调用一次，状态置 refunded */
+const refundEscrow = (order: ErrandOrder, now: number) => ({
+  status: 'refunded' as const,
+  amount: order.escrow?.amount ?? order.bounty,
+  heldAt: order.escrow?.heldAt ?? order.createdAt,
+  refundedAt: now
+})
 
 /** 发单方确认收货：DELIVERED/CONFIRMING → DONE，并结算悬赏与信用 */
 export const confirmOrder = (
@@ -578,6 +596,8 @@ export const cancelOrder = (
       tone: 'danger'
     })
     if (!applied.ok) return applied as RuleResult<never>
+    order.cancelReason = decision.reasonCode as CancellationRecord['reasonCode']
+    order.escrow = refundEscrow(order, input.now)
   } else if (decision.orderOutcome === 'OPEN') {
     const applied = applyTransition(order, 'runner_cancel', 'runner', input.now, {
       actorName: order.runnerName,
@@ -664,6 +684,116 @@ export const cancelOrder = (
     decision.orderOutcome === 'OPEN'
       ? `跑腿员已取消，订单回到待接单（跑腿员 ${decision.deltaRunner} 分）`
       : `订单已取消，责任方：${decision.responsible}`
+  )
+}
+
+export interface AutoCancelData {
+  state: ErrandState
+  /** 本次新结算的订单 id；幂等重复调用返回空数组 */
+  cancelled: string[]
+  ledgerIds: string[]
+  records: CancellationRecord[]
+}
+
+/**
+ * R-12 到期无人接单自动取消：
+ * - 只处理 `OPEN` 且 `now >= promisedDeliverAt` 的订单；已接单及之后永不触发（超时走 R-07 判定）；
+ * - 幂等：落位 `CANCELLED` 后不再命中，重复调用不再写流水、不再退回托管；
+ * - 双方各写一条 `delta = 0` 的 `auto_cancel_no_runner` 流水，不计取消率；
+ * - 取消记录 `stageAtCancel = OPEN`，不会进入 A.2-9「ACCEPTED 阶段取消」计数。
+ */
+export const autoCancelExpiredOrders = (
+  state: ErrandState,
+  now: number
+): RuleResult<AutoCancelData> => {
+  const due = state.orders.filter(
+    (o) => o.stage === 'OPEN' && Number.isFinite(o.promisedDeliverAt) && now >= o.promisedDeliverAt
+  )
+  if (!due.length) {
+    return ok({ state, cancelled: [], ledgerIds: [], records: [] }, '没有超时无人接单的订单')
+  }
+
+  const next = clone(state)
+  const cancelled: string[] = []
+  const ledgerIds: string[] = []
+  const records: CancellationRecord[] = []
+
+  due.forEach((origin) => {
+    const order = getOrderById(next, origin.id) as ErrandOrder
+    const applied = applyTransition(order, 'system_auto_cancel', 'system', now, {
+      actorName: '系统',
+      detail: `承诺送达时间已过仍无人接单，悬赏 ${order.bounty} 元已原路退回`,
+      tone: 'danger'
+    })
+    if (!applied.ok) return
+    order.cancelReason = 'no_runner_timeout'
+    order.escrow = refundEscrow(order, now)
+
+    // 双方 0 分流水（仅审计，不参与分值求和）：发单方身份 + 跑腿员身份各一条
+    const targets: { role: CreditRole; userId: string; userName?: string }[] = [
+      { role: 'poster', userId: order.posterId, userName: order.posterName }
+    ]
+    targets.push({
+      role: 'runner',
+      userId: order.runnerId || order.posterId,
+      userName: order.runnerName || order.posterName
+    })
+    const orderLedgerIds: string[] = []
+    targets.forEach((target) => {
+      const res = grantCredit(next.credit, {
+        userId: target.userId,
+        userName: target.userName,
+        role: target.role,
+        event: 'auto_cancel_no_runner',
+        orderId: order.id,
+        orderNo: order.no,
+        now,
+        reasonCode: 'no_runner_timeout',
+        note: '超时无人接单，自动取消（0 分，不计取消率）'
+      })
+      if (res.ok) {
+        orderLedgerIds.push(res.data.entry.id)
+        ledgerIds.push(res.data.entry.id)
+      }
+    })
+
+    const record: CancellationRecord = {
+      id: uid('cx'),
+      orderId: order.id,
+      orderNo: order.no,
+      stageAtCancel: 'OPEN',
+      initiator: 'system',
+      reasonCode: 'no_runner_timeout',
+      reasonText: AUTO_CANCEL_TEXT.card,
+      evidence: [],
+      responsible: 'NONE',
+      deltaPoster: 0,
+      deltaRunner: 0,
+      ruleRefs: ['规则 R-12：OPEN 到期无人接单，系统自动取消，双方 0 分，不计取消率'],
+      verdict: buildVerdict({
+        order,
+        responsible: 'NONE',
+        deltaPoster: 0,
+        deltaRunner: 0,
+        events: [],
+        basis: ['规则 R-12：承诺送达时间已过仍无人接单，系统自动取消'],
+        orderOutcome: 'CANCELLED'
+      }),
+      ledgerIds: orderLedgerIds,
+      appealDeadlineAt: now + 24 * 3600000,
+      createdAt: now,
+      orderOutcome: 'CANCELLED'
+    }
+    order.cancellation = record
+    next.cancellations = [record, ...next.cancellations]
+    cancelled.push(order.id)
+    records.push(record)
+  })
+
+  next.revision += 1
+  return ok(
+    { state: next, cancelled, ledgerIds, records },
+    `已自动取消 ${cancelled.length} 单超时无人接单订单`
   )
 }
 

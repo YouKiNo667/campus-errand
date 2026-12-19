@@ -46,13 +46,15 @@ export type OrderAction =
   | 'arbitration_resume_delivering'
   | 'arbitration_resume_confirming'
   | 'dispute_escalate'
+  | 'system_auto_cancel'
 
 /** 异常类型（叠加在阶段之上的标记，不新增阶段） */
 export type AnomalyKind = 'timeout' | 'no_show' | 'damaged' | 'lost' | 'disputed'
 
-/** 取消原因枚举（R-06，双方共用，存 code） */
+/** 取消原因枚举（R-06，双方共用，存 code）；no_runner_timeout 为 R-12 系统专用 */
 export type CancelReasonCode =
   | 'no_runner'
+  | 'no_runner_timeout'
   | 'plan_changed'
   | 'poster_info_wrong'
   | 'runner_timeout'
@@ -86,6 +88,8 @@ export type CreditEvent =
   | 'poster_info_fault'
   | 'false_address_hit'
   | 'review_bad_poster'
+  // 系统（R-12 超时无人接单，双方 0 分仅审计）
+  | 'auto_cancel_no_runner'
   // 系统
   | 'appeal_reversal'
   | 'legacy_carryover'
@@ -216,7 +220,8 @@ export interface CancellationRecord {
   orderId: string
   orderNo: string
   stageAtCancel: OrderStage
-  initiator: PartyId
+  /** R-12 超时无人接单由系统发起，记为 system */
+  initiator: PartyId | 'system'
   reasonCode: CancelReasonCode
   reasonText: string
   evidence: OrderEvidence[]
@@ -254,6 +259,17 @@ export interface AppealRecord {
   resolution?: string
 }
 
+/** 悬赏托管状态（演示版只演示状态流转，无真实支付通道） */
+export type EscrowStatus = 'held' | 'refunded' | 'settled'
+
+export interface EscrowRecord {
+  status: EscrowStatus
+  amount: number
+  heldAt?: number
+  refundedAt?: number
+  settledAt?: number
+}
+
 export interface ErrandOrder {
   id: string
   no: string
@@ -283,6 +299,10 @@ export interface ErrandOrder {
   cancelledAt?: number
   autoConfirmed?: boolean
   lateMinutes?: number
+  /** 取消原因：人工取消与 R-12 超时无人接单都写此字段（仅终态 CANCELLED 有值） */
+  cancelReason?: CancelReasonCode
+  /** 悬赏托管：发布即 held，自动取消/人工取消退回 refunded，完成结算 settled */
+  escrow?: EscrowRecord
   /** 接单幂等键：同一键重复提交返回首次结果 */
   acceptedIdempotencyKey?: string
   /** P1：距离仅做展示，mock 字段 */

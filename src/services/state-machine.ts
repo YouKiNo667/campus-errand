@@ -53,7 +53,8 @@ export const ACTION_LABEL: Record<OrderAction, string> = {
   arbitration_resume_picked: '仲裁恢复已取件',
   arbitration_resume_delivering: '仲裁恢复配送',
   arbitration_resume_confirming: '仲裁恢复待确认',
-  dispute_escalate: '争议升级'
+  dispute_escalate: '争议升级',
+  system_auto_cancel: '超时无人接单自动取消'
 }
 
 /**
@@ -78,6 +79,15 @@ export const TRANSITIONS: TransitionDef[] = [
     actionLabel: '取消订单',
     timelineTitle: '发单方取消订单',
     note: '无人接单，责任方 NONE，双方 0 分，仅计数'
+  },
+  {
+    from: 'OPEN',
+    action: 'system_auto_cancel',
+    to: 'CANCELLED',
+    actors: ['system'],
+    actionLabel: '超时无人接单自动取消',
+    timelineTitle: '超时无人接单，系统自动取消',
+    note: '承诺送达时间已过仍无人接单，双方 0 分、不计取消率，悬赏原路退回'
   },
   {
     from: 'ACCEPTED',
@@ -458,6 +468,7 @@ export const applyTransition = (
       break
     case 'poster_cancel':
     case 'runner_cancel':
+    case 'system_auto_cancel':
     case 'arbitration_cancel':
       order.cancelledAt = now
       break

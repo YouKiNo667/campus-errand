@@ -14,6 +14,7 @@ import {
 } from '../constants'
 import {
   acceptOrder,
+  autoCancelExpiredOrders,
   autoConfirmDue,
   confirmOrder,
   createEmptyState,
@@ -50,11 +51,17 @@ import { decideCancellation } from '../cancellation'
 import { arbitrate, checkAppealEligibility, openAppeal, resolveAppeal, verdictToText } from '../arbitration'
 import {
   buildOrderSections,
+  cancelText,
+  escrowText,
+  hallOrders,
+  isAutoCancelled,
   isOverdue,
   lateMinutesOf,
   listSectionOf,
+  orderFlags,
   ordersOfPoster,
   ordersOfRunner,
+  runnerTaskOrders,
   sectionOfStage,
   timingPhaseOf,
   timingText
@@ -1778,6 +1785,144 @@ test('发单方差评 review_bad_poster −2（附录 B.3 v1.2）', () => {
   )
   assert(!!entry, '应写入 review_bad_poster 流水')
   eq(entry?.delta, -2, '流水数值 −2')
+})
+
+// ———————————— 14. QA 第五轮：R-12 到期无人接单 / R-13 大厅过滤 ————————————
+const expiredSeedOf = (state: ErrandState) =>
+  state.orders.find((o) => o.id === 'ord_open_expired') as ErrandOrder
+
+test('R-12 边界：差 1 分钟不取消，正好到点取消且托管只退回一次', () => {
+  // 用一单独立订单验证边界：把承诺送达时间对齐到 BASE，避免 mock 其它过期单干扰
+  const base = published(BASE)
+  const state: ErrandState = {
+    ...base.state,
+    orders: base.state.orders.map((o) =>
+      o.id === base.order.id ? { ...o, promisedDeliverAt: BASE } : o
+    )
+  }
+  const seed = state.orders.find((o) => o.id === base.order.id) as ErrandOrder
+  eq(seed.stage, 'OPEN', '订单初始为待接单')
+  eq(seed.escrow?.status, 'held', '发布即托管 held')
+
+  const beforePoster = getScore(state.credit, 'p1', 'poster')
+  const beforeRunner = getScore(state.credit, 'p1', 'runner')
+
+  // 差 1 分钟：不触发
+  const early = autoCancelExpiredOrders(state, BASE - 60000)
+  assert(early.ok, '提前调用')
+  if (!early.ok) return
+  eq(early.data.cancelled.length, 0, '差 1 分钟不取消')
+  const stillOpen = early.data.state.orders.find((o) => o.id === seed.id) as ErrandOrder
+  eq(stillOpen.stage, 'OPEN', '仍为待接单')
+  eq(stillOpen.escrow?.status, 'held', '托管保持 held')
+  eq(cancelText(stillOpen), '', '未取消不显示取消文案')
+
+  // 正好到点：触发
+  const due = autoCancelExpiredOrders(state, BASE)
+  assert(due.ok, '到点调用')
+  if (!due.ok) return
+  eq(due.data.cancelled, [seed.id], '正好到点应取消')
+  const order = due.data.state.orders.find((o) => o.id === seed.id) as ErrandOrder
+  eq(order.stage, 'CANCELLED', '自动取消')
+  eq(order.cancelReason, 'no_runner_timeout', '取消原因码')
+  eq(order.escrow?.status, 'refunded', '托管已退回')
+  eq(order.escrow?.refundedAt, seed.promisedDeliverAt, '退回时间 = 结算时间')
+  eq(isAutoCancelled(order), true, 'isAutoCancelled 判定')
+  eq(cancelText(order), '超时无人接单，已自动取消', '卡片文案')
+  assert(escrowText(order).includes('已退回'), `退回文案：${escrowText(order)}`)
+  eq(timingText(order, BASE), '', '取消单不再叠加超时结论')
+  const flags = orderFlags(order, BASE)
+  eq(flags.autoCancelled, true, 'flags.autoCancelled')
+  eq(flags.cancelText, '超时无人接单，已自动取消', 'flags.cancelText')
+  eq(flags.timingText, '', 'flags 不再显示超时')
+
+  eq(getScore(due.data.state.credit, 'u1', 'poster'), beforePoster, '发单方 0 分')
+  eq(getScore(due.data.state.credit, 'u1', 'runner'), beforeRunner, '跑腿员 0 分')
+  const zero = due.data.state.credit.ledger.filter(
+    (e) => e.orderId === seed.id && e.event === 'auto_cancel_no_runner'
+  )
+  eq(zero.length, 2, '双方各 1 条 0 分流水')
+  assert(zero.every((e) => e.delta === 0 && e.appliedDelta === 0), '流水 delta / appliedDelta 均为 0')
+
+  const record = due.data.state.cancellations.find((c) => c.orderId === seed.id)
+  assert(!!record, '应生成取消记录')
+  eq(record?.stageAtCancel, 'OPEN', '在 OPEN 阶段取消，不计入 ACCEPTED 取消率')
+  eq(record?.initiator, 'system', '系统发起')
+  eq(record?.reasonCode, 'no_runner_timeout', '取消记录原因码')
+  eq(
+    due.data.state.credit.ledger.filter(
+      (e) => e.orderId === seed.id && e.event === 'cancel_before_accept'
+    ).length,
+    0,
+    '不写人工取消流水'
+  )
+})
+
+test('R-12 已接单及之后不自动取消，只保留超时标记', () => {
+  const a = accepted()
+  const later = a.order.promisedDeliverAt + 60000
+  const res = autoCancelExpiredOrders(a.state, later)
+  assert(res.ok, '调用')
+  if (!res.ok) return
+  eq(res.data.cancelled.length, 0, '已接单不触发自动取消')
+  const order = res.data.state.orders.find((o) => o.id === a.order.id) as ErrandOrder
+  eq(order.stage, 'ACCEPTED', '仍为已接单')
+  eq(isOverdue(order, later), true, '仅标记超时，走 R-07 判定')
+  eq(order.escrow?.status, 'held', '托管不变')
+})
+
+test('R-12 幂等：重复调用只结算一次，0 分流水与取消记录不重复', () => {
+  const { state } = buildMockErrandState(BASE)
+  const seed = expiredSeedOf(state)
+  const first = autoCancelExpiredOrders(state, BASE)
+  assert(first.ok, '首次结算')
+  if (!first.ok) return
+  assert(first.data.cancelled.includes(seed.id), '首次结算应包含过期种子单')
+
+  const second = autoCancelExpiredOrders(first.data.state, BASE + 30000)
+  assert(second.ok, '重复调用')
+  if (!second.ok) return
+  eq(second.data.cancelled.length, 0, '重复调用不再结算')
+  eq(second.data.ledgerIds.length, 0, '重复调用不写流水')
+  eq(
+    second.data.state.credit.ledger.filter(
+      (e) => e.orderId === seed.id && e.event === 'auto_cancel_no_runner'
+    ).length,
+    2,
+    '0 分流水仍只有 2 条'
+  )
+  eq(
+    second.data.state.cancellations.filter((c) => c.orderId === seed.id).length,
+    1,
+    '取消记录只有 1 条'
+  )
+  const order = second.data.state.orders.find((o) => o.id === seed.id) as ErrandOrder
+  eq(order.escrow?.refundedAt, BASE, '托管退回时间保持首次，不重复退回')
+})
+
+test('R-13 大厅与任务列表硬过滤本人单，列表与页头计数一致', () => {
+  const { state } = buildMockErrandState(BASE)
+  const hall = hallOrders(state.orders, 'u1', BASE)
+  assert(hall.length > 0, '应存在可接订单')
+  assert(
+    hall.every((o) => o.posterId !== 'u1'),
+    '大厅不得出现本人发布的单（无置灰卡片）'
+  )
+  eq(hall.length, hall.filter((o) => o.stage === 'OPEN').length, '大厅计数与卡片一致')
+  assert(!hall.some((o) => o.id === 'ord_open_expired'), '已超时单不再出现在大厅')
+
+  const tasks = runnerTaskOrders(state.orders, 'u1')
+  assert(tasks.every((o) => o.posterId !== 'u1'), '我的任务不含本人发布的单')
+  const sections = buildOrderSections(tasks, { view: 'runner', now: BASE })
+  eq(sections.counts.active, sections.active.length, '任务页头计数与进行中列表一致')
+  eq(sections.counts.completed, sections.completed.length, '已完成计数与列表一致')
+
+  const own = ordersOfPoster(state.orders, 'u1')
+  assert(own.length > 0, '本人订单仍完整出现在发单方视角')
+  const ownOpen = own.find((o) => o.stage === 'OPEN') as ErrandOrder
+  const selfAccept = acceptOrder(state, { orderId: ownOpen.id, runnerId: 'u1', now: BASE })
+  eq(selfAccept.ok, false, '自接自单仍被接口拦截（双保险）')
+  if (!selfAccept.ok) eq(selfAccept.code, 'SELF_CONTRACT', '错误码 SELF_CONTRACT')
 })
 
 // 汇总输出
